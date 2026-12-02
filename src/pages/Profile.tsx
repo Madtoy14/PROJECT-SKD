@@ -7,12 +7,16 @@ import {
   Bot, BarChart2, Settings, Flame, Coins, Star, Handshake, CheckCircle
 } from 'lucide-react';
 import { useDuelMatchmaking } from '../context/DuelContext';
-import { fetchProfile, updateProfile, supabase, isSupabaseConfigured, fetchAvailableCharacters } from '../lib/supabase';
+import {
+  fetchProfile, updateProfile, supabase, isSupabaseConfigured,
+  fetchAvailableCharacters, getUserAnalytics,
+  getQuizResultAggregate, type QuizResultAggregate,
+} from '../lib/supabase';
 import { getFollowCounts, getMutualRivals, unfollowUser, sendFriendRequest } from '../lib/supabaseHelpers';
 import type { UserProfile, Character } from '../lib/supabase';
 import { ProfileSkeleton } from '../components/LoadingSkeleton';
 import PlayerProfileModal from '../components/PlayerProfileModal';
-import { getUserAnalytics } from '../lib/supabase';
+import RankBadge from '../components/RankBadge';
 import { dicebearUrl } from '../lib/constants';
 import { getAvatarUrl } from '../lib/avatar';
 
@@ -52,6 +56,14 @@ const SCHOOLS = [
   { id: 'poltekim', name: 'Poltekimipas' },
 ];
 
+// Target progres untuk cincin "Performa Belajar". Semua diambil dari ambang
+// badge yang memang ada di ALL_BADGES_DATA, bukan angka karangan.
+const RING_TARGETS = {
+  quizzes: 50,   // badge 5: Legendary TKP — >50 kuis
+  accuracy: 100, // skala akurasi alami (persen)
+  survival: 10,  // badge 2: Veteran Silogisme — skor survival >10
+} as const;
+
 const containerVariants: Variants = {
   hidden: { opacity: 0 },
   visible: {
@@ -67,6 +79,41 @@ const itemVariants: Variants = {
     transition: { type: 'spring', stiffness: 100 }
   }
 };
+
+// Cincin progres: proporsional terhadap target nyata, bukan bar palsu.
+function ProgressRing({
+  value, max, label, sublabel, accent,
+}: {
+  value: number; max: number; label: string; sublabel: string; accent: string;
+}) {
+  const pct = max > 0 ? Math.min(value / max, 1) : 0;
+  const r = 40;
+  const circumference = 2 * Math.PI * r;
+  return (
+    <div className="flex flex-col items-center justify-center gap-2.5 h-full">
+      <div className="relative w-24 h-24 xl:w-28 xl:h-28">
+        <svg viewBox="0 0 100 100" className="w-full h-full -rotate-90">
+          <circle cx="50" cy="50" r={r} fill="none" strokeWidth="8" className="stroke-surface-subtle" />
+          <circle
+            cx="50" cy="50" r={r} fill="none" strokeWidth="8" strokeLinecap="round"
+            strokeDasharray={circumference}
+            strokeDashoffset={circumference * (1 - pct)}
+            className={accent}
+            style={{ transition: 'stroke-dashoffset 1s ease-out' }}
+          />
+        </svg>
+        <div className="absolute inset-0 flex items-center justify-center">
+          <span className="text-xl xl:text-2xl font-bold font-space text-fg">{value}</span>
+        </div>
+      </div>
+      <div className="text-center leading-tight">
+        <div className="text-[10px] xl:text-[11px] font-bold uppercase tracking-wider text-fg-muted">{label}</div>
+        <div className="text-[10px] text-fg-muted/70 font-space">{sublabel}</div>
+      </div>
+    </div>
+  );
+}
+
 export default function Profile() {
   const navigate = useNavigate();
 
@@ -75,6 +122,7 @@ export default function Profile() {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [analytics, setAnalytics] = useState<any>(null);
+  const [aggregate, setAggregate] = useState<QuizResultAggregate | null>(null);
   // Accuracy & Radar Chart state
   const [akurasi, setAkurasi] = useState<{
     TWK: { correct: number; total: number };
@@ -111,7 +159,7 @@ export default function Profile() {
   let radarTwk = twkAcc;
   let radarTiu = tiuAcc;
   let radarTkp = tkpAcc;
-  
+
   if (analytics?.wrongStats) {
     const ws = analytics.wrongStats;
     if (ws.total > 0) {
@@ -134,7 +182,7 @@ export default function Profile() {
       },
     ],
   }), [radarTwk, radarTiu, radarTkp]);
-  
+
   const radarOptions = useMemo(() => ({
     scales: {
       r: {
@@ -148,31 +196,59 @@ export default function Profile() {
     maintainAspectRatio: false
   }), []);
 
+  const trendLabels: string[] = useMemo(
+    () => analytics?.trend?.labels || [],
+    [analytics?.trend?.labels]
+  );
+  const trendValues: number[] = useMemo(
+    () => analytics?.trend?.data || [],
+    [analytics?.trend?.data]
+  );
+  const hasTrend = trendValues.length > 0;
+  // Satu observasi saja bukan tren 7 hari — beri tahu pengguna, jangan pura-pura ada garis.
+  const limitedTrend = trendValues.length <= 1;
+
   const lineData = useMemo(() => ({
-    labels: analytics?.trend?.labels || ['Hari Ini'],
+    labels: hasTrend ? trendLabels : ['Belum ada data'],
     datasets: [
       {
         label: 'Skor Rata-rata',
-        data: analytics?.trend?.data || [0],
+        data: hasTrend ? trendValues : [],
         borderColor: '#40B43E',
         backgroundColor: 'rgba(64, 180, 62, 0.1)',
-        fill: true,
+        fill: hasTrend,
         tension: 0.4,
         borderWidth: 2,
-        pointBackgroundColor: '#40B43E'
+        pointBackgroundColor: '#40B43E',
+        pointRadius: hasTrend ? 4 : 0,
+        spanGaps: true,
       }
     ]
-  }), [analytics?.trend?.labels, analytics?.trend?.data]);
+  }), [hasTrend, trendLabels, trendValues]);
 
+  // Skor quiz_results memakai satuan poin SKD (TWK maks 150 / TIU 175 / TKP 225).
+  // Rentang sumbu dikunci ke satuan itu agar satu observasi tidak jatuh ke domain
+  // default -1..1, dan agar garis tren tidak menyesatkan.
   const lineOptions = useMemo(() => ({
     responsive: true,
     maintainAspectRatio: false,
     scales: {
-      y: { grid: { color: 'rgba(150, 150, 150, 0.1)' }, ticks: { color: '#888', font: { size: 10 } } },
-      x: { grid: { display: false }, ticks: { color: '#888', font: { size: 10 } } }
+      y: {
+        beginAtZero: true,
+        suggestedMax: 150,
+        grid: { color: 'rgba(150, 150, 150, 0.1)' },
+        ticks: { color: '#888', font: { size: 11 }, stepSize: 30 }
+      },
+      x: {
+        grid: { display: false },
+        ticks: { color: '#888', font: { size: 11 }, maxRotation: 0, autoSkipPadding: 12 }
+      }
     },
-    plugins: { legend: { display: false } }
-  }), []);
+    plugins: {
+      legend: { display: false },
+      tooltip: { enabled: hasTrend }
+    }
+  }), [hasTrend]);
 
   // Title badges logic
   const checkTitle = (cat: 'TWK' | 'TIU' | 'TKP') => {
@@ -251,8 +327,6 @@ export default function Profile() {
     toastTimeoutRef.current = setTimeout(() => setInviteToast(''), 3500);
   };
   useEffect(() => {
-    setLoading(true);
-
     fetchAvailableCharacters().then(chars => {
       // OVERRIDE: Map existing database character IDs (or defaults) to animal avatars 1-10
       const mappedChars: Character[] = Array.from({ length: 10 }, (_, i) => {
@@ -289,6 +363,8 @@ export default function Profile() {
             });
             getMutualRivals(p.id).then(list => setFriends(list));
             getUserAnalytics(p.id).then(a => setAnalytics(a));
+            // Agregat quiz_results (kolom ringan, tanpa questions_json).
+            getQuizResultAggregate(p.id).then(setAggregate);
           } else {
             setFriends(p.friends || []);
           }
@@ -338,8 +414,8 @@ export default function Profile() {
       }, 1500);
     }
   }, [inviteStatus]);
-  const filteredFriends = friends.filter(f => 
-    f.name?.toLowerCase().includes(newFriendName.toLowerCase()) || 
+  const filteredFriends = friends.filter(f =>
+    f.name?.toLowerCase().includes(newFriendName.toLowerCase()) ||
     f.username?.toLowerCase().includes(newFriendName.toLowerCase())
   );
 
@@ -476,26 +552,24 @@ export default function Profile() {
   const currentXPProgress = profile ? profile.score % levelXPRequired : 12450;
   const progressPercent = Math.min((currentXPProgress / levelXPRequired) * 100, 100);
 
+  // ── Metrik "Performa Belajar" — semua dihitung dari data nyata ───────────
+  const quizzesDone = profile?.total_quizzes_completed || 0;
+  const avgAccuracy = Math.round((getAcc('TWK') + getAcc('TIU') + getAcc('TKP')) / 3) || 0;
+  const bestSurvival = Math.max(
+    profile?.highest_survival_score || 0,
+    aggregate?.bestSurvivalScore || 0
+  );
+  const totalAttempts = aggregate?.totalAttempts ?? quizzesDone;
+
+  // Avatar gallery scroll ref
+  const avatarScrollRef = useRef<HTMLDivElement>(null);
+
   if (loading) return <ProfileSkeleton />;
 
   return (
-      <div className="min-h-screen bg-bg pb-32 font-sans text-fg relative overflow-x-hidden selection:bg-primary/20">
-        <div className="absolute top-0 left-0 w-full h-[600px] bg-gradient-to-b from-orange-100/70 to-transparent pointer-events-none" />
-        <div className="absolute -top-[20%] -left-[10%] w-[60%] h-[60%] rounded-full bg-amber-200/20 blur-[120px] pointer-events-none" />
-        <div className="absolute top-[10%] -right-[10%] w-[50%] h-[50%] rounded-full bg-violet-200/20 blur-[120px] pointer-events-none" />
-        
-        <div className="max-w-[1400px] mx-auto p-4 md:p-6 lg:p-8 relative z-10 space-y-8">
-          <h1 className="text-lg font-black text-fg">Profil</h1>
-          <button
-            type="button"
-            onClick={() => navigate('/settings')}
-            className="w-10 h-10 rounded-xl border border-border bg-surface-subtle hover:bg-primary/10 hover:border-primary/30 text-fg flex items-center justify-center transition-colors"
-            aria-label="Pengaturan"
-            title="Pengaturan"
-          >
-            <Settings size={18} />
-          </button>
-        </div>
+      <div className="min-h-screen bg-bg pb-32 text-fg relative overflow-x-hidden selection:bg-primary/20">
+        {/* Ambient background */}
+        <div className="absolute top-0 left-0 w-full h-[420px] bg-gradient-to-b from-primary/5 to-transparent pointer-events-none" />
 
         {/* Toast Notification */}
       <AnimatePresence>
@@ -504,14 +578,455 @@ export default function Profile() {
             initial={{ opacity: 0, y: 50, scale: 0.9 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 50, scale: 0.9 }}
-            className={`fixed bottom-24 md:bottom-8 left-1/2 -translate-x-1/2 z-50 px-6 py-3 rounded-full text-white font-bold shadow-2xl transition-all whitespace-nowrap ${toastType === 'success' ? 'bg-success shadow-sm' :
-                toastType === 'error' ? 'bg-danger shadow-sm' : 'bg-primary text-primary-fg shadow-sm'
+            className={`fixed bottom-24 md:bottom-8 left-1/2 -translate-x-1/2 z-50 px-6 py-3 rounded-full text-white font-bold shadow-2xl transition-all whitespace-nowrap ${toastType === 'success' ? 'bg-success' :
+                toastType === 'error' ? 'bg-danger' : 'bg-primary text-primary-fg'
               }`}
           >
             {inviteToast}
           </motion.div>
         )}
       </AnimatePresence>
+
+      <div className="max-w-7xl mx-auto px-4 md:px-6 lg:px-8 relative z-10 space-y-6 lg:space-y-8 pt-6">
+        {/* Header */}
+        <div className="flex items-center justify-between gap-4">
+          <h1 className="text-lg font-bold text-fg">Profil</h1>
+          <button
+            type="button"
+            onClick={() => navigate('/settings')}
+            className="w-10 h-10 rounded-[var(--m3-shape-medium)] border border-border bg-surface hover:bg-primary/10 hover:border-primary/30 text-fg flex items-center justify-center transition-colors"
+            aria-label="Pengaturan"
+            title="Pengaturan"
+          >
+            <Settings size={18} />
+          </button>
+        </div>
+
+        <motion.div
+          variants={containerVariants}
+          initial="hidden"
+          animate="visible"
+          className="space-y-6 lg:space-y-8"
+        >
+          {/* ============================================================ */}
+          {/* 1. TOP SECTION: Avatar Showcase (Left) + Profile Info & Analytics (Right) */}
+          {/* ============================================================ */}
+          <div className="grid grid-cols-1 lg:grid-cols-[43%_1fr] gap-6 lg:items-stretch">
+            {/* ── LEFT COLUMN: Avatar Showcase ── */}
+            <motion.div
+              variants={itemVariants}
+              className="relative rounded-[var(--m3-shape-large)] overflow-hidden border border-border shadow-[var(--skd-elevation-1)] flex flex-col items-center justify-center gap-4 p-6 lg:p-8 min-h-[380px] lg:min-h-0"
+              style={{
+                background: 'linear-gradient(135deg, #e8eaf6 0%, #c5cae9 40%, #e1bee7 100%)',
+              }}
+            >
+              {/* Decorative CSS shapes */}
+              <div className="absolute top-6 left-6 w-20 h-20 rounded-full bg-white/15 pointer-events-none" />
+              <div className="absolute bottom-10 right-8 w-32 h-32 rounded-full bg-white/10 pointer-events-none" />
+              <div className="absolute top-1/3 right-6 w-14 h-14 rounded-2xl bg-white/12 rotate-12 pointer-events-none" />
+              <div className="absolute bottom-1/4 left-10 w-10 h-10 rounded-full bg-primary/8 pointer-events-none" />
+
+              {/* Glow behind character */}
+              <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                <div className="w-52 h-52 lg:w-72 lg:h-72 rounded-full bg-white/25 blur-3xl" />
+              </div>
+
+              {/* Character Image — stage ber-aspect-ratio agar ukuran mengikuti
+                  lebar panel (responsif), bukan max-h tetap yang membuat karakter kecil. */}
+              <div className="relative z-10 w-full flex-1 flex items-center justify-center min-h-0 py-2">
+                <img
+                  src={selectedAvatar?.image_url || (supabase ? supabase.storage.from('avatars').getPublicUrl('1.png').data.publicUrl : '')}
+                  alt="Avatar"
+                  className="w-[78%] max-w-[300px] lg:max-w-[380px] xl:max-w-[420px] h-auto max-h-full object-contain object-center mx-auto"
+                  style={{ filter: 'drop-shadow(0 10px 28px rgba(99,102,241,0.22))' }}
+                />
+              </div>
+
+              {/* Ganti Avatar button */}
+              <button
+                onClick={() => setIsEditProfileOpen(true)}
+                className="relative z-10 mt-4 inline-flex items-center gap-2 px-5 py-2.5 bg-white/90 hover:bg-white text-primary font-bold text-sm rounded-full shadow-md transition-all hover:shadow-lg"
+              >
+                <SquarePen size={16} />
+                Ganti Avatar
+              </button>
+            </motion.div>
+
+            {/* ── RIGHT COLUMN: Profile Info + Analytics ── */}
+            <div className="flex flex-col gap-6 min-w-0">
+              {/* Profile Information Card */}
+              <motion.div
+                variants={itemVariants}
+                className="bg-surface border border-border rounded-[var(--m3-shape-large)] shadow-[var(--skd-elevation-1)] p-5 lg:p-6"
+              >
+                {/* Identity section */}
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-4">
+                  <div className="min-w-0">
+                    <span className="inline-flex items-center px-3 py-1 bg-primary-subtle text-primary-subtle-fg rounded-full text-[10px] font-bold tracking-wider mb-2">
+                      TARGET: {SCHOOLS.find(s => s.id === (profile?.target_kedinasan || 'ipdn'))?.name || 'SEKOLAH KEDINASAN'}
+                    </span>
+
+                    <h2 className="text-xl lg:text-2xl font-black text-fg uppercase tracking-tight mb-0.5 truncate">
+                      {profile ? (profile.nickname || profile.username) : 'PEJUANG SKD'}
+                    </h2>
+
+                    <p className="text-fg-muted font-bold flex items-center gap-2 flex-wrap text-xs">
+                      @{profile ? profile.username.toLowerCase().replace(/\s/g, '') : 'pejuang_skd'}
+                      {isMasterTwk && <span className="text-[10px] bg-primary-subtle text-primary-subtle-fg px-2 py-0.5 rounded-full font-bold tracking-wider inline-flex items-center gap-1"><Star size={10} /> MASTER TWK</span>}
+                      {isMasterTiu && <span className="text-[10px] bg-info-subtle text-info-fg px-2 py-0.5 rounded-full font-bold tracking-wider inline-flex items-center gap-1"><Zap size={10} /> MASTER TIU</span>}
+                      {isMasterTkp && <span className="text-[10px] bg-tertiary-container text-on-tertiary-container px-2 py-0.5 rounded-full font-bold tracking-wider inline-flex items-center gap-1"><Flame size={10} /> MASTER TKP</span>}
+                    </p>
+                  </div>
+
+                  {/* Rank badge */}
+                  <div className="shrink-0">
+                    <RankBadge score={profile?.score || 0} size="md" />
+                  </div>
+                </div>
+
+                {/* Level & XP progress */}
+                <div className="bg-surface-subtle border border-border rounded-[var(--m3-shape-medium)] p-3 mb-4">
+                  <div className="flex justify-between items-center text-xs font-bold text-fg-secondary mb-1.5">
+                    <span className="bg-primary-subtle text-primary-subtle-fg px-2 py-0.5 rounded-full">LEVEL {profile?.level || 1}</span>
+                    <span className="text-fg-muted font-space">{currentXPProgress.toLocaleString()} / {levelXPRequired.toLocaleString()} XP</span>
+                  </div>
+                  <div className="h-2 w-full bg-surface-container rounded-full overflow-hidden border border-border">
+                    <div
+                      className="h-full bg-primary rounded-full transition-[width] duration-1000 ease-out"
+                      style={{ width: `${progressPercent}%` }}
+                    />
+                  </div>
+                </div>
+
+                {/* Four stats strip */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+                  {[
+                    { label: 'Hari Streak', value: profile?.streak || 0, icon: <Flame size={18} />, accent: 'bg-tertiary-container text-on-tertiary-container' },
+                    { label: 'Energi', value: `${profile?.energy || 0} / 25`, icon: <Zap size={18} />, accent: 'bg-warning-subtle text-warning-fg' },
+                    { label: 'Koin', value: (profile?.coins || 0).toLocaleString('id-ID'), icon: <Coins size={18} />, accent: 'bg-coin-subtle text-coin-text' },
+                    { label: 'Soal Selesai', value: quizzesDone, icon: <Star size={18} />, accent: 'bg-info-subtle text-info-fg' },
+                  ].map((stat, i) => (
+                    <div key={i} className="flex items-center gap-2 p-2.5 bg-surface-subtle border border-border rounded-[var(--m3-shape-medium)] min-w-0">
+                      <div className={`w-8 h-8 rounded-[var(--m3-shape-medium)] ${stat.accent} flex items-center justify-center shrink-0`}>
+                        {stat.icon}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        {/* Tanpa `truncate`: nilai penuh harus terlihat. Nilai panjang
+                            (mis. saldo koin 7 digit) mengecil otomatis, bukan dipotong. */}
+                        <div className="text-sm xl:text-base font-bold text-fg font-space leading-tight whitespace-nowrap tabular-nums">
+                          {stat.value}
+                        </div>
+                        <div className="text-[9px] font-bold text-fg-muted uppercase tracking-wider truncate">{stat.label}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Social counters */}
+                <div className="flex items-center gap-5 pt-3 border-t border-border">
+                  <button
+                    type="button"
+                    onClick={() => { setFollowModalTab('mengikuti'); setIsFollowModalOpen(true); }}
+                    className="text-center group cursor-pointer"
+                  >
+                    <span className="block text-lg font-bold text-fg font-space group-hover:text-primary transition-colors">{followingCount}</span>
+                    <span className="text-[10px] text-fg-muted font-bold uppercase tracking-wider group-hover:text-primary transition-colors">Mengikuti</span>
+                  </button>
+                  <div className="w-px h-7 bg-border" />
+                  <button
+                    type="button"
+                    onClick={() => { setFollowModalTab('pengikut'); setIsFollowModalOpen(true); }}
+                    className="text-center group cursor-pointer"
+                  >
+                    <span className="text-lg font-bold text-fg font-space block group-hover:text-primary transition-colors">{followersCount}</span>
+                    <span className="text-[10px] text-fg-muted font-bold uppercase tracking-wider group-hover:text-primary transition-colors">Pengikut</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSearchFriendModal(true)}
+                    className="ml-auto h-9 px-4 rounded-[var(--m3-shape-medium)] bg-primary text-primary-fg flex items-center justify-center gap-2 hover:bg-primary-hover transition-colors shrink-0 text-xs font-bold"
+                    aria-label="Cari dan tambah teman"
+                  >
+                    <UserPlus size={15} />
+                    <span className="hidden sm:inline">Cari Teman</span>
+                  </button>
+                </div>
+              </motion.div>
+
+              {/* Analytics: Performa Belajar + Analisis SKD side by side */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
+                {/* Performa Belajar */}
+                <motion.div variants={itemVariants} className="bg-surface border border-border rounded-[var(--m3-shape-large)] shadow-[var(--skd-elevation-1)] p-5 flex flex-col">
+                  <div className="flex justify-between items-center mb-5">
+                    <h3 className="font-bold flex items-center gap-2 text-sm text-fg">
+                      <BarChart2 size={16} className="text-primary" /> Performa Belajar
+                    </h3>
+                    <span className="text-[10px] text-fg-muted font-bold uppercase tracking-wider">
+                      {totalAttempts} attempt
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-3">
+                    <ProgressRing
+                      value={quizzesDone}
+                      max={RING_TARGETS.quizzes}
+                      label="Kuis Selesai"
+                      sublabel={`/ ${RING_TARGETS.quizzes} target`}
+                      accent="stroke-primary"
+                    />
+                    <ProgressRing
+                      value={avgAccuracy}
+                      max={RING_TARGETS.accuracy}
+                      label="Akurasi"
+                      sublabel="persen"
+                      accent="stroke-success"
+                    />
+                    <ProgressRing
+                      value={bestSurvival}
+                      max={RING_TARGETS.survival}
+                      label="Skor Survival"
+                      sublabel={`/ ${RING_TARGETS.survival} target`}
+                      accent="stroke-warning"
+                    />
+                  </div>
+                </motion.div>
+
+                {/* Analisis SKD */}
+                <motion.div variants={itemVariants} className="bg-surface border border-border rounded-[var(--m3-shape-large)] shadow-[var(--skd-elevation-1)] p-5 flex flex-col">
+                  <div className="flex justify-between items-center mb-4">
+                    <h3 className="font-bold flex items-center gap-2 text-sm text-fg">
+                      <Target size={16} className="text-primary" /> Analisis SKD
+                    </h3>
+                  </div>
+
+                  <div className="w-full mb-4">
+                    <Suspense fallback={<div className="flex items-center justify-center h-40 text-xs text-fg-muted">Memuat Grafik...</div>}>
+                      <ProfileCharts
+                        radarData={radarData}
+                        radarOptions={{
+                           ...radarOptions,
+                           scales: {
+                             r: {
+                               angleLines: { color: 'rgba(0,0,0,0.05)' },
+                               grid: { color: 'rgba(0,0,0,0.05)' },
+                               pointLabels: { color: '#64748b', font: { size: 11, weight: 'bold' as const } },
+                               ticks: { display: false, min: 0, max: 100 }
+                             }
+                           },
+                        }}
+                        lineData={lineData}
+                        lineOptions={lineOptions}
+                      />
+                    </Suspense>
+                  </div>
+
+                  {limitedTrend && (
+                    <p className="text-[10px] text-fg-muted mb-4 -mt-2">
+                      Riwayat masih terbatas ({trendValues.length} observasi). Tren akan tergambar setelah ada latihan di hari lain.
+                    </p>
+                  )}
+
+                  {/* Estimasi skor per sub-tes */}
+                  <div className="flex justify-between px-3 py-3 bg-surface-subtle rounded-[var(--m3-shape-medium)] border border-border mb-4">
+                    {[
+                      { cat: 'TWK', score: twkScore, min: 65 },
+                      { cat: 'TIU', score: tiuScore, min: 80 },
+                      { cat: 'TKP', score: tkpScore, min: 166 },
+                    ].map((s, i) => (
+                      <React.Fragment key={s.cat}>
+                        {i > 0 && <div className="w-px bg-border" />}
+                        <div className="text-center flex-1">
+                          <div className="text-[10px] font-bold text-fg-muted mb-1 uppercase tracking-wider">{s.cat}</div>
+                          <div className={`font-space font-bold text-lg ${s.score >= s.min ? 'text-success' : 'text-danger'}`}>{s.score}</div>
+                          <div className="text-[10px] text-fg-muted/70 font-space">dari {s.min}</div>
+                        </div>
+                      </React.Fragment>
+                    ))}
+                  </div>
+
+                  {/* Rekomendasi AI */}
+                  <div className="bg-primary-subtle border border-primary/20 rounded-[var(--m3-shape-medium)] p-3.5 mt-auto">
+                    <h4 className="text-[10px] font-bold tracking-wider text-primary uppercase mb-1.5 flex items-center gap-1.5">
+                      <Bot size={13} /> Rekomendasi AI
+                    </h4>
+                    <p className="text-xs text-fg-secondary font-medium leading-relaxed">
+                      {rekomendasiAI}
+                    </p>
+                  </div>
+                </motion.div>
+              </div>
+            </div>
+          </div>
+
+          {/* ============================================================ */}
+          {/* 2. AVATAR COLLECTION — full width                             */}
+          {/* ============================================================ */}
+          <motion.div variants={itemVariants} className="bg-surface border border-border rounded-[var(--m3-shape-large)] shadow-[var(--skd-elevation-1)] p-6 lg:p-8">
+            <div className="mb-5">
+              <h3 className="font-bold text-lg flex items-center gap-3 text-fg mb-1">
+                <Star size={20} className="text-warning" /> Koleksi Avatar
+              </h3>
+              <p className="text-sm text-fg-muted">Pilih karakter yang akan menemani perjalanan belajarmu.</p>
+            </div>
+
+            <div
+              ref={avatarScrollRef}
+              className="flex gap-4 overflow-x-auto pb-4 custom-scrollbar snap-x scroll-smooth"
+            >
+              {availableCharacters.map(char => {
+                const isUnlocked = char.is_free || profile?.unlocked_avatars?.includes(char.id);
+                const isActive = selectedAvatar?.id === char.id;
+                return (
+                  <div
+                    key={char.id}
+                    onClick={() => isUnlocked ? setSelectedAvatar(char) : showToast('Kostum ini terkunci! Beli di Toko.', 'error')}
+                    className={`snap-start flex-shrink-0 w-32 rounded-[var(--m3-shape-medium)] overflow-hidden cursor-pointer transition-all duration-300 relative border-2 flex flex-col
+                      ${isActive ? 'border-primary bg-primary-subtle' :
+                        isUnlocked ? 'border-border bg-surface hover:border-border-strong' :
+                        'border-border bg-surface opacity-60 grayscale hover:grayscale-0'}
+                    `}
+                  >
+                    <div className="aspect-square relative p-3 flex items-center justify-center flex-shrink-0 bg-surface-subtle">
+                      <img src={char.image_url} alt={char.name} className="w-full h-full object-contain relative z-10" />
+                      {!isUnlocked && (
+                        <div className="absolute inset-0 bg-surface/60 flex items-center justify-center z-20">
+                          <Lock className="text-fg-muted" size={26} />
+                        </div>
+                      )}
+                      {isActive && (
+                        <div className="absolute top-2 right-2 z-30 bg-primary text-primary-fg rounded-full p-1 shadow-md">
+                          <CheckCircle2 size={14} />
+                        </div>
+                      )}
+                    </div>
+                    <div className={`py-3 px-2 text-center flex-shrink-0 ${isActive ? 'bg-primary text-primary-fg' : 'bg-surface text-fg border-t border-border'}`}>
+                      <h4 className="font-bold text-[11px] uppercase tracking-wider truncate">{char.name}</h4>
+                      {isActive && (
+                        <div className="mt-1.5 inline-flex items-center justify-center bg-primary-fg text-primary font-bold text-[9px] px-2.5 py-0.5 rounded-full tracking-wider shadow-sm">
+                          AKTIF
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </motion.div>
+
+          {/* ============================================================ */}
+          {/* 3. ACHIEVEMENTS + RIVAL                                        */}
+          {/* ============================================================ */}
+          <div className="grid grid-cols-1 lg:grid-cols-[65%_1fr] gap-6">
+            {/* Pencapaian */}
+            <motion.div variants={itemVariants} className="bg-surface border border-border rounded-[var(--m3-shape-large)] shadow-[var(--skd-elevation-1)] p-6 lg:p-8 flex flex-col">
+              <div className="mb-5">
+                <h3 className="font-bold text-lg flex items-center gap-3 text-fg mb-1">
+                  <Trophy size={20} className="text-warning" /> Pencapaian
+                </h3>
+                <p className="text-sm text-fg-muted">Kumpulkan pencapaian untuk menunjukkan progresmu.</p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {dynamicBadges.map(badge => (
+                  <div key={badge.id} className={`flex items-center gap-4 p-4 rounded-[var(--m3-shape-medium)] border transition-all ${badge.unlocked ? 'border-warning/30 bg-warning-subtle' : 'border-border bg-surface-subtle opacity-60 grayscale'}`}>
+                    <div className={`w-12 h-12 flex-shrink-0 rounded-[var(--m3-shape-medium)] flex items-center justify-center border border-white ${badge.unlocked ? 'bg-gradient-to-br from-warning-subtle to-warning text-warning-fg shadow-sm' : 'bg-surface-container text-fg-muted'}`}>
+                      {getBadgeIcon(badge.icon as string)}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <h4 className="font-bold text-sm text-fg truncate mb-1">{badge.name}</h4>
+                      <p className="text-xs text-fg-muted font-medium line-clamp-2 leading-relaxed">{badge.desc}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </motion.div>
+
+            {/* Rival */}
+            <motion.div variants={itemVariants} className="bg-surface border border-border rounded-[var(--m3-shape-large)] shadow-[var(--skd-elevation-1)] p-6 lg:p-8 flex flex-col">
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="font-bold text-lg flex items-center gap-3 text-fg">
+                  <Swords size={20} className="text-danger" /> Rival
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setSearchFriendModal(true)}
+                  className="text-[10px] text-primary font-bold hover:text-primary-hover tracking-widest uppercase"
+                >
+                  Cari &gt;
+                </button>
+              </div>
+
+              {/* Search Rival */}
+              <div className="relative mb-4">
+                <UserPlus size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-fg-muted" />
+                <input
+                  type="text"
+                  value={newFriendName}
+                  onChange={(e) => setNewFriendName(e.target.value)}
+                  placeholder="Cari rival..."
+                  className="w-full bg-surface-subtle border border-border rounded-[var(--m3-shape-medium)] pl-9 pr-3 py-2.5 text-sm outline-none focus:border-primary transition-colors text-fg placeholder:text-fg-muted"
+                />
+              </div>
+
+              {/* Rival List */}
+              <div className="flex-1 overflow-y-auto space-y-3 custom-scrollbar pr-1 max-h-[420px]">
+                {filteredFriends.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center py-10 text-center">
+                    <div className="w-14 h-14 rounded-full bg-surface-subtle flex items-center justify-center mb-3">
+                      <Swords size={24} className="text-fg-muted/50" />
+                    </div>
+                    <p className="text-fg-muted text-xs font-bold">Belum ada rival terdaftar atau ditemukan.</p>
+                  </div>
+                ) : (
+                  filteredFriends.map((friend) => (
+                    <div key={friend.id} className="relative flex items-center justify-between p-3 rounded-[var(--m3-shape-medium)] bg-surface-subtle border border-border hover:border-primary/30 transition-colors group gap-2 overflow-hidden">
+                      <div className="flex items-center gap-3 cursor-pointer min-w-0 flex-1" onClick={() => setSelectedPlayerId(String(friend.id))}>
+                        <div className="relative flex-shrink-0">
+                          <img src={friend.avatar} alt={friend.name} className="w-10 h-10 rounded-full bg-surface object-cover border border-border" />
+                          <div className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-surface ${friend.online ? 'bg-success' : 'bg-fg-muted/50'}`} />
+                        </div>
+                        <div className="min-w-0">
+                          <h4 className="font-bold text-xs truncate text-fg group-hover:text-primary transition-colors">{friend.name}</h4>
+                          <p className="text-[10px] font-space text-fg-muted truncate">{friend.username} · Lv.{friend.level} · {friend.streak} streak</p>
+                        </div>
+                      </div>
+                      <div className="flex-shrink-0 flex items-center gap-1">
+                        <button
+                          disabled={inviteStatus === 'inviting'}
+                          onClick={(e) => { e.stopPropagation(); sendInvite(String(friend.id), friend.name); }}
+                          className={`px-2.5 py-1.5 font-bold rounded-[var(--m3-shape-medium)] text-[10px] transition-colors whitespace-nowrap ${inviteStatus === 'inviting' && targetId === String(friend.id)
+                              ? 'bg-warning text-warning-fg animate-pulse'
+                              : 'bg-primary hover:bg-primary-hover text-primary-fg disabled:opacity-50 disabled:cursor-not-allowed'
+                            }`}
+                        >
+                          {inviteStatus === 'inviting' && targetId === String(friend.id) ? 'Tunggu' : 'Tantang'}
+                        </button>
+                        {inviteStatus === 'inviting' && targetId === String(friend.id) && (
+                          <button
+                            onClick={(e) => { e.stopPropagation(); cancelInvite(); }}
+                            className="px-2.5 py-1.5 font-bold rounded-[var(--m3-shape-medium)] text-[10px] bg-danger hover:bg-danger/90 text-white transition-colors whitespace-nowrap"
+                          >
+                            Batal
+                          </button>
+                        )}
+                        <button
+                          onClick={(e) => { e.stopPropagation(); handleRemoveFriend(friend.id); }}
+                          className="p-1.5 bg-danger/10 hover:bg-danger/20 text-danger rounded-[var(--m3-shape-medium)] transition-colors flex-shrink-0"
+                          title="Hapus rival"
+                          aria-label="Hapus rival"
+                        >
+                          <X size={12} />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </motion.div>
+          </div>
+        </motion.div>
+      </div>
+
       {/* Edit Profile Modal */}
       <AnimatePresence>
         {isEditProfileOpen && (
@@ -521,7 +1036,7 @@ export default function Profile() {
           >
             <motion.div
               initial={{ scale: 0.9, y: 20 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.9, y: 20 }}
-              className="bg-surface shadow-sm border border-border rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl max-h-[90vh] flex flex-col"
+              className="bg-surface border border-border rounded-[var(--m3-shape-large)] w-full max-w-lg overflow-hidden shadow-2xl max-h-[90vh] flex flex-col"
             >
               <div className="flex justify-between items-center p-4 border-b border-border">
                 <h3 className="font-bold text-lg">Edit Profil & Karakter</h3>
@@ -531,7 +1046,6 @@ export default function Profile() {
               </div>
 
               <div className="p-6 overflow-y-auto custom-scrollbar flex-1 space-y-6">
-
                 {/* Username Input */}
                 <div>
                   <h4 className="text-sm font-bold text-fg-muted mb-3">NAMA PEJUANG CPNS</h4>
@@ -541,7 +1055,7 @@ export default function Profile() {
                     onChange={(e) => setUsernameInput(e.target.value)}
                     placeholder="Masukkan nama..."
                     maxLength={15}
-                    className="w-full bg-surface shadow-sm border border-border rounded-xl p-3 text-sm font-bold outline-none focus:border-primary transition-colors text-fg"
+                    className="w-full bg-surface border border-border rounded-[var(--m3-shape-medium)] p-3 text-sm font-bold outline-none focus:border-primary transition-colors text-fg"
                   />
                 </div>
                 {/* Target Kedinasan */}
@@ -551,7 +1065,7 @@ export default function Profile() {
                     <select
                       value={targetKedinasan}
                       onChange={(e) => setTargetKedinasan(e.target.value)}
-                      className="w-full bg-surface shadow-sm border border-border rounded-xl p-3 text-sm font-bold appearance-none outline-none focus:border-primary transition-colors"
+                      className="w-full bg-surface border border-border rounded-[var(--m3-shape-medium)] p-3 text-sm font-bold appearance-none outline-none focus:border-primary transition-colors"
                     >
                       {SCHOOLS.map(opt => (
                         <option key={opt.id} value={opt.id}>{opt.name}</option>
@@ -561,7 +1075,7 @@ export default function Profile() {
                 </div>
                 {/* Avatar Selection */}
                 <div>
-                  <h4 className="text-sm font-bold text-fg-muted mb-3 mt-6">PILIH AVATAR</h4>
+                  <h4 className="text-sm font-bold text-fg-muted mb-3">PILIH AVATAR</h4>
                   <div className="grid grid-cols-5 gap-3">
                     {availableCharacters.map(opt => {
                       const isUnlocked = opt.is_free || profile?.unlocked_avatars?.includes(opt.id);
@@ -575,12 +1089,12 @@ export default function Profile() {
                               showToast(`Avatar "${opt.name}" terkunci! Beli di Toko.`, 'error');
                             }
                           }}
-                          className={`cursor-pointer rounded-2xl border-2 transition-all p-1.5 flex flex-col items-center gap-1 relative ${selectedAvatar?.id === opt.id
-                              ? 'border-primary bg-primary/10 shadow-sm'
+                          className={`cursor-pointer rounded-[var(--m3-shape-medium)] border-2 transition-all p-1.5 flex flex-col items-center gap-1 relative ${selectedAvatar?.id === opt.id
+                              ? 'border-primary bg-primary-subtle shadow-sm'
                               : isUnlocked ? 'border-border hover:border-primary bg-surface-subtle' : 'border-border opacity-50'
                             }`}
                         >
-                          <div className="relative w-full aspect-square rounded-xl overflow-hidden bg-surface shadow-sm">
+                          <div className="relative w-full aspect-square rounded-[var(--m3-shape-medium)] overflow-hidden bg-surface border border-border">
                             <img src={opt.image_url} alt={opt.name} className="w-full h-full object-contain p-1" />
                             {!isUnlocked && (
                               <div className="absolute inset-0 bg-overlay backdrop-blur-sm flex items-center justify-center">
@@ -604,14 +1118,14 @@ export default function Profile() {
                         <div
                           key={badge.id}
                           onClick={() => togglePinBadge(badge.id)}
-                          className={`cursor-pointer w-full aspect-square rounded-2xl border-2 flex items-center justify-center text-2xl transition-all relative
-                            ${isPinned ? 'border-primary bg-primary/10' : 'border-border hover:border-primary'}
+                          className={`cursor-pointer w-full aspect-square rounded-[var(--m3-shape-medium)] border-2 flex items-center justify-center text-2xl transition-all relative
+                            ${isPinned ? 'border-primary bg-primary-subtle' : 'border-border hover:border-primary'}
                           `}
                         >
                           {getBadgeIcon(badge.icon as string)}
                           {isPinned && <CheckCircle2 size={14} className="absolute -top-2 -right-2 text-primary bg-surface shadow-sm rounded-full" />}
                         </div>
-                      )
+                      );
                     })}
                   </div>
                 </div>
@@ -619,7 +1133,7 @@ export default function Profile() {
               <div className="p-4 border-t border-border">
                 <button
                   onClick={handleSaveProfile}
-                  className="w-full bg-primary text-primary-fg font-bold py-3 rounded-xl hover:bg-coin transition-colors shadow-lg shadow-sm"
+                  className="w-full bg-primary text-primary-fg font-bold py-3 rounded-[var(--m3-shape-medium)] hover:bg-primary-hover transition-colors shadow-sm"
                 >
                   Simpan Perubahan
                 </button>
@@ -628,449 +1142,6 @@ export default function Profile() {
           </motion.div>
         )}
       </AnimatePresence>
-      <motion.div
-        variants={containerVariants}
-        initial="hidden"
-        animate="visible"
-        className="space-y-6 lg:space-y-8"
-      >
-        {/* ============================================================== */}
-        {/* 1. MAIN HERO SECTION (CHARACTER SHOWCASE + PROFILE INFO)         */}
-        {/* ============================================================== */}
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 lg:gap-8">
-          
-          {/* LEFT: CHARACTER SHOWCASE */}
-          <motion.div 
-            variants={itemVariants}
-            className="xl:col-span-5 relative flex flex-col items-center bg-gradient-to-b from-[#F8FAFC] to-[#E2E8F0] rounded-[2.5rem] border border-white/60 shadow-[0_20px_50px_-12px_rgba(0,0,0,0.1)] pt-8 pb-6 px-6 overflow-hidden min-h-[420px] lg:min-h-[520px]"
-          >
-            {/* Soft background glow */}
-            <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(255,255,255,1)_0%,transparent_70%)] pointer-events-none" />
-            
-            {/* Banner element hanging from top (like SKD QUEST flag) */}
-            <div className="absolute top-0 left-8 bg-blue-600 text-white px-3 pb-5 pt-7 rounded-b-2xl shadow-lg border-x-4 border-b-4 border-blue-700 flex flex-col items-center z-20">
-               <Trophy size={22} className="text-yellow-400 mb-2" />
-               <span className="font-black text-xs tracking-wide whitespace-nowrap">SKDQuest</span>
-            </div>
-
-            {/* Character stage: flexible area that centers the avatar */}
-            <div className="relative flex-1 w-full flex items-center justify-center min-h-0">
-              {/* Platform / Pedestal */}
-              <div className="absolute bottom-3 lg:bottom-5 w-[280px] h-[60px] bg-black/10 rounded-[100%] blur-xl" />
-              <div className="absolute bottom-3 lg:bottom-5 w-[220px] h-[40px] bg-gradient-to-b from-white/40 to-slate-300/40 rounded-[100%] border border-white/50 shadow-inner z-0" />
-
-              {/* Avatar Image */}
-              <img
-                src={selectedAvatar?.image_url || (supabase ? supabase.storage.from('avatars').getPublicUrl('1.png').data.publicUrl : '')}
-                alt="Character"
-                className="w-[240px] h-[240px] sm:w-[280px] sm:h-[280px] lg:w-[300px] lg:h-[300px] max-w-full object-contain relative z-10 hover:scale-105 transition-transform duration-500 drop-shadow-2xl"
-              />
-            </div>
-
-            {/* Change Avatar Button */}
-            <button 
-              onClick={() => setIsEditProfileOpen(true)}
-              className="relative z-20 mt-2 bg-white/90 backdrop-blur-md border border-slate-200 text-slate-700 font-bold py-3 px-8 rounded-full shadow-[0_10px_30px_-10px_rgba(0,0,0,0.2)] hover:shadow-[0_15px_35px_-10px_rgba(59,130,246,0.3)] hover:bg-blue-50 hover:text-blue-600 hover:border-blue-200 transition-all flex items-center gap-2 text-sm group"
-            >
-              <Zap size={16} className="text-yellow-500 group-hover:animate-pulse" />
-              Ganti Avatar
-            </button>
-          </motion.div>
-
-          {/* RIGHT: PLAYER IDENTITY & STATS */}
-          <div className="xl:col-span-7 flex flex-col gap-6 lg:gap-8">
-            
-            {/* Profile Identity Card */}
-            <motion.div variants={itemVariants} className="bg-white/70 backdrop-blur-xl p-6 lg:p-8 rounded-[2.5rem] border border-white shadow-xl relative overflow-hidden flex flex-col sm:flex-row gap-6 sm:items-center justify-between">
-              {/* Subtle background flair */}
-              <div className="absolute top-0 right-0 w-64 h-64 bg-blue-400/10 rounded-full blur-3xl pointer-events-none" />
-              
-              <div className="flex-1 relative z-10">
-                <div className="inline-flex items-center px-4 py-1.5 bg-yellow-400 text-yellow-950 rounded-full text-xs font-black tracking-widest mb-4 shadow-sm border border-yellow-300">
-                  TARGET: {SCHOOLS.find(s => s.id === (profile?.target_kedinasan || 'ipdn'))?.name || 'SEKOLAH KEDINASAN'}
-                </div>
-                
-                <h1 className="text-3xl sm:text-4xl lg:text-5xl font-black text-slate-800 uppercase tracking-tight mb-1 drop-shadow-sm">
-                  {profile ? (profile.nickname || profile.username) : 'PEJUANG SKD'}
-                  <button onClick={() => setIsEditProfileOpen(true)} className="inline-block ml-3 bg-slate-100 hover:bg-blue-100 text-slate-500 hover:text-blue-600 p-2 rounded-full transition-colors align-middle">
-                     <SquarePen size={18} />
-                  </button>
-                </h1>
-                
-                <p className="text-slate-500 font-bold flex items-center gap-3 mb-6 flex-wrap">
-                  @{profile ? profile.username.toLowerCase().replace(/\s/g, '') : 'pejuang_skd'}
-                  {isMasterTwk && <span className="text-[10px] bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full font-black tracking-wider shadow-sm inline-flex items-center gap-1"><Star size={10} /> MASTER TWK</span>}
-                  {isMasterTiu && <span className="text-[10px] bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full font-black tracking-wider shadow-sm inline-flex items-center gap-1"><Zap size={10} /> MASTER TIU</span>}
-                  {isMasterTkp && <span className="text-[10px] bg-orange-100 text-orange-700 px-2 py-0.5 rounded-full font-black tracking-wider shadow-sm inline-flex items-center gap-1"><Flame size={10} /> MASTER TKP</span>}
-                </p>
-
-                {/* Level & Rank Integration */}
-                <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center w-full max-w-lg">
-                  {/* Rank Badge */}
-                  <div className="flex items-center gap-3 bg-slate-800 text-white pl-2 pr-5 py-2 rounded-2xl shadow-lg border border-slate-700 shrink-0">
-                    <div className="w-10 h-10 bg-slate-700 rounded-xl flex items-center justify-center border border-slate-600">
-                      <Swords size={20} className="text-yellow-400" />
-                    </div>
-                    <div>
-                      <div className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Rank Saat Ini</div>
-                      <div className="font-black text-sm">Warrior <span className="text-slate-500 ml-1">&gt;</span></div>
-                    </div>
-                  </div>
-                  
-                  {/* Level Progress */}
-                  <div className="flex-1 w-full bg-slate-100/80 p-3.5 rounded-2xl border border-slate-200">
-                    <div className="flex justify-between items-center text-xs font-black text-slate-600 mb-2">
-                      <span className="bg-blue-100 text-blue-700 px-2 py-0.5 rounded-md">LEVEL {profile?.level || 1}</span>
-                      <span className="text-slate-500 font-space">{currentXPProgress.toLocaleString()} / {levelXPRequired.toLocaleString()} XP</span>
-                    </div>
-                    <div className="h-3 w-full bg-slate-200 rounded-full overflow-hidden shadow-inner border border-slate-300">
-                      <motion.div 
-                        initial={{width:0}} 
-                        animate={{width:`${progressPercent}%`}} 
-                        className="h-full bg-gradient-to-r from-blue-500 via-indigo-500 to-purple-500 rounded-full relative"
-                      >
-                         <div className="absolute inset-0 bg-[url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0IiBoZWlnaHQ9IjQiPjxyZWN0IHdpZHRoPSI0IiBoZWlnaHQ9IjQiIGZpbGw9IiNmZmYiIGZpbGwtb3BhY2l0eT0iMC4yIi8+PC9zdmc+')] opacity-50 mix-blend-overlay"></div>
-                      </motion.div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Social Counters: Mengikuti / Pengikut */}
-                <div className="flex items-center gap-6 mt-5 pt-5 border-t border-slate-100 relative z-10">
-                  <button
-                    type="button"
-                    onClick={() => { setFollowModalTab('mengikuti'); setIsFollowModalOpen(true); }}
-                    className="text-center group cursor-pointer"
-                  >
-                    <span className="block text-xl sm:text-2xl font-black text-slate-800 font-space group-hover:text-blue-600 transition-colors">{followingCount}</span>
-                    <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider group-hover:text-blue-600 transition-colors">Mengikuti</span>
-                  </button>
-                  <div className="w-px h-8 bg-slate-200" />
-                  <button
-                    type="button"
-                    onClick={() => { setFollowModalTab('pengikut'); setIsFollowModalOpen(true); }}
-                    className="text-center group cursor-pointer"
-                  >
-                    <span className="block text-xl sm:text-2xl font-black text-slate-800 font-space group-hover:text-blue-600 transition-colors">{followersCount}</span>
-                    <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider group-hover:text-blue-600 transition-colors">Pengikut</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSearchFriendModal(true)}
-                    className="ml-auto w-11 h-11 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-500 hover:bg-blue-50 hover:border-blue-300 hover:text-blue-600 transition-all shrink-0"
-                    title="Cari & Tambah Teman"
-                    aria-label="Cari dan tambah teman"
-                  >
-                    <UserPlus size={18} />
-                  </button>
-                </div>
-              </div>
-            </motion.div>
-
-            {/* Horizontal Stats Strip */}
-            <motion.div variants={itemVariants} className="grid grid-cols-2 md:grid-cols-4 gap-4">
-               {[
-                 { label: 'Hari Streak', value: profile?.streak || 0, icon: <Flame size={24} />, color: 'from-orange-400 to-red-500', shadow: 'shadow-orange-200' },
-                 { label: 'Energi', value: `${profile?.energy || 0} / 25`, icon: <Zap size={24} />, color: 'from-yellow-400 to-amber-500', shadow: 'shadow-yellow-200' },
-                 { label: 'Koin', value: (profile?.coins || 0).toLocaleString(), icon: <Coins size={24} />, color: 'from-yellow-500 to-yellow-600', shadow: 'shadow-yellow-300' },
-                 { label: 'Soal Selesai', value: profile?.total_quizzes_completed || 0, icon: <Star size={24} />, color: 'from-blue-400 to-indigo-500', shadow: 'shadow-blue-200' },
-               ].map((stat, i) => (
-                 <div key={i} className="bg-white/80 backdrop-blur-md p-5 rounded-[2rem] border border-white shadow-lg hover:shadow-xl hover:-translate-y-1 transition-all flex flex-col items-center justify-center gap-2 group">
-                   <div className={`w-12 h-12 rounded-2xl bg-gradient-to-br ${stat.color} text-white flex items-center justify-center shadow-lg ${stat.shadow} group-hover:scale-110 transition-transform duration-300`}>
-                     {stat.icon}
-                   </div>
-                   <div className="text-center">
-                     <div className="text-2xl font-black text-slate-800 font-space">{stat.value}</div>
-                     <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">{stat.label}</div>
-                   </div>
-                 </div>
-               ))}
-            </motion.div>
-
-            {/* Performance & Analysis Blocks */}
-            <motion.div variants={itemVariants} className="grid grid-cols-1 md:grid-cols-2 gap-6 h-full flex-1">
-               {/* Performa Belajar */}
-               <div className="bg-white/80 backdrop-blur-xl p-6 lg:p-8 rounded-[2rem] text-slate-800 shadow-xl relative overflow-hidden flex flex-col h-full border border-white">
-                  <div className="absolute top-0 right-0 w-48 h-48 bg-blue-400/10 rounded-full blur-3xl pointer-events-none" />
-                  <div className="flex justify-between items-center mb-6 relative z-10">
-                    <h3 className="font-bold flex items-center gap-3 text-lg"><BarChart2 size={20} className="text-blue-500" /> Performa Belajar</h3>
-                    <button className="text-[10px] text-blue-500 hover:text-blue-600 font-bold tracking-widest uppercase">Lihat Semua &gt;</button>
-                  </div>
-                  <div className="grid grid-cols-3 gap-3 flex-1 items-center relative z-10">
-                    <div className="text-center group flex flex-col items-center justify-center">
-                      <div className="w-20 h-20 lg:w-24 lg:h-24 mx-auto rounded-full border-[6px] border-slate-100 bg-white flex items-center justify-center mb-3 shadow-inner relative overflow-hidden">
-                         <div className="absolute bottom-0 left-0 w-full bg-blue-500/20 transition-all duration-1000" style={{height: '60%'}}></div>
-                         <span className="font-black text-xl lg:text-2xl relative z-10 text-slate-800 drop-shadow-sm font-space">{profile?.total_quizzes_completed || 0}</span>
-                      </div>
-                      <span className="text-[10px] text-slate-500 uppercase font-black tracking-wider group-hover:text-blue-600 transition-colors">Total Soal</span>
-                    </div>
-                    <div className="text-center group flex flex-col items-center justify-center">
-                      <div className="w-20 h-20 lg:w-24 lg:h-24 mx-auto rounded-full border-[6px] border-slate-100 bg-white flex items-center justify-center mb-3 shadow-inner relative overflow-hidden">
-                         <div className="absolute bottom-0 left-0 w-full bg-green-500/20 transition-all duration-1000" style={{height: `${Math.round((getAcc('TWK') + getAcc('TIU') + getAcc('TKP')) / 3 || 0)}%`}}></div>
-                         <span className="font-black text-xl lg:text-2xl relative z-10 text-slate-800 drop-shadow-sm font-space">{Math.round((getAcc('TWK') + getAcc('TIU') + getAcc('TKP')) / 3 || 0)}%</span>
-                      </div>
-                      <span className="text-[10px] text-slate-500 uppercase font-black tracking-wider group-hover:text-green-600 transition-colors">Akurasi</span>
-                    </div>
-                    <div className="text-center group flex flex-col items-center justify-center">
-                      <div className="w-20 h-20 lg:w-24 lg:h-24 mx-auto rounded-full border-[6px] border-slate-100 bg-white flex items-center justify-center mb-3 shadow-inner relative overflow-hidden">
-                         <div className="absolute bottom-0 left-0 w-full bg-orange-500/20 transition-all duration-1000" style={{height: '30%'}}></div>
-                         <span className="font-black text-xl lg:text-2xl relative z-10 text-slate-800 drop-shadow-sm font-space">{profile?.highest_survival_score || 0}</span>
-                      </div>
-                      <span className="text-[10px] text-slate-500 uppercase font-black tracking-wider group-hover:text-orange-600 transition-colors">Skor Survival</span>
-                    </div>
-                  </div>
-               </div>
-
-               {/* Analisis SKD */}
-               <div className="bg-white/80 backdrop-blur-xl p-6 lg:p-8 rounded-[2rem] text-slate-800 shadow-xl relative overflow-hidden flex flex-col h-full border border-white">
-                  <div className="absolute bottom-0 left-0 w-48 h-48 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
-                  <div className="flex justify-between items-center mb-6 relative z-10">
-                     <h3 className="font-bold flex items-center gap-3 text-lg"><Target size={20} className="text-indigo-500" /> Analisis SKD</h3>
-                     <button className="text-[10px] text-indigo-500 hover:text-indigo-600 font-bold tracking-widest uppercase">&gt;</button>
-                  </div>
-                  <div className="flex-1 w-full min-h-[160px] relative z-10">
-                     <Suspense fallback={<div className="flex items-center justify-center h-full text-xs text-slate-400">Memuat Grafik...</div>}>
-                       <ProfileCharts 
-                          radarData={radarData} 
-                          radarOptions={{
-                             ...radarOptions, 
-                             scales: {
-                               r: {
-                                 angleLines: { color: 'rgba(0,0,0,0.05)' },
-                                 grid: { color: 'rgba(0,0,0,0.05)' },
-                                 pointLabels: { color: '#64748b', font: { size: 11, weight: 'bold' } },
-                                 ticks: { display: false, min: 0, max: 100 }
-                               }
-                             },
-                          }} 
-                          lineData={lineData} 
-                          lineOptions={lineOptions} 
-                       />
-                     </Suspense>
-                  </div>
-                  <div className="flex justify-between mt-6 px-4 relative z-10 bg-slate-50 p-3 rounded-2xl border border-slate-100 shadow-inner">
-                    <div className="text-center"><div className="text-[10px] font-black text-slate-400 mb-1">TWK</div><div className={`font-space font-black text-lg ${twkScore >= 65 ? 'text-green-500' : 'text-red-500'}`}>{twkScore}</div></div>
-                    <div className="w-px bg-slate-200" />
-                    <div className="text-center"><div className="text-[10px] font-black text-slate-400 mb-1">TIU</div><div className={`font-space font-black text-lg ${tiuScore >= 80 ? 'text-green-500' : 'text-red-500'}`}>{tiuScore}</div></div>
-                    <div className="w-px bg-slate-200" />
-                    <div className="text-center"><div className="text-[10px] font-black text-slate-400 mb-1">TKP</div><div className={`font-space font-black text-lg ${tkpScore >= 166 ? 'text-green-500' : 'text-red-500'}`}>{tkpScore}</div></div>
-                  </div>
-
-                  {/* Status Kesiapan CAT CPNS BKN */}
-                  <div className="mt-4 relative z-10 bg-slate-50 border border-slate-100 rounded-2xl p-4 shadow-inner">
-                    <h4 className="text-[10px] font-black tracking-wider text-amber-500 uppercase mb-3">Status Kesiapan CAT CPNS BKN</h4>
-                    <div className="grid grid-cols-3 gap-2">
-                      <div className="p-2.5 rounded-xl bg-white border border-slate-100 text-center shadow-sm">
-                        <span className="block text-[10px] text-slate-400 font-bold mb-0.5">TWK (Min 65)</span>
-                        <span className={`text-xs font-black font-space ${twkScore >= 65 ? 'text-green-500' : 'text-red-500'}`}>
-                          {twkScore >= 65 ? 'LULUS' : 'GAGAL'}
-                        </span>
-                      </div>
-                      <div className="p-2.5 rounded-xl bg-white border border-slate-100 text-center shadow-sm">
-                        <span className="block text-[10px] text-slate-400 font-bold mb-0.5">TIU (Min 80)</span>
-                        <span className={`text-xs font-black font-space ${tiuScore >= 80 ? 'text-green-500' : 'text-red-500'}`}>
-                          {tiuScore >= 80 ? 'LULUS' : 'GAGAL'}
-                        </span>
-                      </div>
-                      <div className="p-2.5 rounded-xl bg-white border border-slate-100 text-center shadow-sm">
-                        <span className="block text-[10px] text-slate-400 font-bold mb-0.5">TKP (Min 166)</span>
-                        <span className={`text-xs font-black font-space ${tkpScore >= 166 ? 'text-green-500' : 'text-red-500'}`}>
-                          {tkpScore >= 166 ? 'LULUS' : 'GAGAL'}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Rekomendasi AI */}
-                  <div className="mt-4 relative z-10 bg-gradient-to-br from-indigo-50 to-blue-50 border border-indigo-100 rounded-2xl p-4">
-                    <h4 className="text-[10px] font-black tracking-wider text-indigo-500 uppercase mb-2 flex items-center gap-2">
-                      <Bot size={14} /> Rekomendasi AI
-                    </h4>
-                    <p className="text-xs text-slate-600 font-medium leading-relaxed">
-                      {rekomendasiAI}
-                    </p>
-                  </div>
-               </div>
-            </motion.div>
-          </div>
-        </div>
-
-        {/* ============================================================== */}
-        {/* 2. AVATAR COLLECTION                                             */}
-        {/* ============================================================== */}
-        <motion.div variants={itemVariants} className="bg-white/80 backdrop-blur-md rounded-[2.5rem] border border-white shadow-xl p-6 lg:p-8 relative mt-8">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between mb-8 gap-4">
-             <div>
-               <h3 className="font-black text-2xl flex items-center gap-3 text-slate-800 mb-2">
-                 <Star className="text-yellow-500" size={28} /> Koleksi Avatar
-               </h3>
-               <p className="text-sm font-bold text-slate-500">Pilih karakter yang akan menemani perjalanan belajarmu.</p>
-             </div>
-          </div>
-          
-          <div className="flex gap-4 overflow-x-auto pb-6 pt-2 custom-scrollbar snap-x scroll-smooth -mx-6 px-6 lg:mx-0 lg:px-0">
-            {availableCharacters.map(char => {
-               const isUnlocked = char.is_free || profile?.unlocked_avatars?.includes(char.id);
-               const isActive = selectedAvatar?.id === char.id;
-               return (
-                 <div 
-                   key={char.id} 
-                   onClick={() => isUnlocked ? setSelectedAvatar(char) : showToast('Kostum ini terkunci! Beli di Toko.', 'error')}
-                   className={`snap-start flex-shrink-0 w-32 sm:w-36 rounded-[1.5rem] overflow-hidden cursor-pointer transition-all duration-300 relative border-2 flex flex-col
-                     ${isActive ? 'border-blue-500 shadow-[0_12px_30px_-10px_rgba(59,130,246,0.5)] -translate-y-1 bg-gradient-to-b from-blue-50 to-blue-100' :
-                       isUnlocked ? 'border-slate-100 bg-white hover:-translate-y-1 hover:shadow-[0_12px_30px_-12px_rgba(0,0,0,0.15)]' :
-                       'border-slate-100 bg-slate-50 opacity-60 grayscale hover:grayscale-0'}
-                   `}
-                 >
-                   <div className={`aspect-square relative p-3 flex items-center justify-center flex-shrink-0 ${isActive ? 'bg-blue-50/60' : 'bg-slate-50'}`}>
-                      {isActive && <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(59,130,246,0.12)_0%,transparent_70%)]"></div>}
-                      <img src={char.image_url} alt={char.name} className="w-full h-full object-contain relative z-10 drop-shadow-lg" />
-                      {!isUnlocked && (
-                         <div className="absolute inset-0 bg-white/60 backdrop-blur-[2px] flex items-center justify-center z-20">
-                           <Lock className="text-slate-400 drop-shadow-sm" size={26} />
-                         </div>
-                      )}
-                      {isActive && (
-                         <div className="absolute top-2 right-2 z-30 bg-blue-500 text-white rounded-full p-1 shadow-md">
-                           <CheckCircle2 size={14} />
-                         </div>
-                      )}
-                   </div>
-                   <div className={`py-3 px-2 text-center flex-shrink-0 ${isActive ? 'bg-blue-500 text-white' : 'bg-white text-slate-700 border-t border-slate-100'}`}>
-                     <h4 className="font-black text-[11px] uppercase tracking-wider truncate">{char.name}</h4>
-                     {isActive && (
-                        <div className="mt-1.5 inline-flex items-center justify-center bg-white text-blue-600 font-black text-[9px] px-2.5 py-0.5 rounded-full tracking-wider shadow-sm">
-                           AKTIF
-                        </div>
-                     )}
-                   </div>
-                 </div>
-               )
-            })}
-          </div>
-        </motion.div>
-
-        {/* ============================================================== */}
-        {/* 3. ACHIEVEMENTS & RECENT ACTIVITY                              */}
-        {/* ============================================================== */}
-        <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 lg:gap-8 mt-8">
-          
-          {/* LEFT: Pencapaian (Achievements) */}
-          <motion.div variants={itemVariants} className="xl:col-span-2 bg-white/80 backdrop-blur-xl rounded-[2.5rem] shadow-xl p-6 lg:p-8 flex flex-col relative overflow-hidden border border-white">
-            <div className="absolute top-0 right-0 w-64 h-64 bg-yellow-400/10 rounded-full blur-3xl pointer-events-none" />
-            
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-8 gap-4 relative z-10">
-               <div>
-                 <h3 className="font-black text-xl flex items-center gap-3 text-slate-800 mb-2">
-                   <Trophy size={24} className="text-yellow-500" /> Pencapaian
-                 </h3>
-                 <p className="text-sm font-bold text-slate-500">Kumpulkan pencapaian untuk menunjukkan progresmu.</p>
-               </div>
-               <button className="text-xs text-blue-500 font-bold hover:text-blue-600 tracking-widest uppercase bg-blue-50 px-4 py-2 rounded-xl transition-colors">Lihat Semua &gt;</button>
-            </div>
-            
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 relative z-10">
-              {dynamicBadges.map(badge => (
-                 <div key={badge.id} className={`flex items-center gap-4 p-4 rounded-[1.5rem] border-2 transition-all group ${badge.unlocked ? 'border-yellow-200 bg-yellow-50 hover:bg-yellow-100 hover:border-yellow-300' : 'border-slate-100 bg-slate-50 opacity-60 grayscale hover:grayscale-0'}`}>
-                    <div className={`w-16 h-16 flex-shrink-0 rounded-2xl flex items-center justify-center shadow-sm border border-white ${badge.unlocked ? 'bg-gradient-to-br from-yellow-200 to-yellow-400 text-yellow-800 shadow-[0_0_20px_rgba(234,179,8,0.3)]' : 'bg-slate-200 text-slate-500'}`}>
-                       {getBadgeIcon(badge.icon as string)}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                       <h4 className="font-black text-sm text-slate-800 truncate mb-1 group-hover:text-yellow-600 transition-colors">{badge.name}</h4>
-                       <p className="text-xs text-slate-500 font-medium line-clamp-2 leading-relaxed">{badge.desc}</p>
-                    </div>
-                 </div>
-              ))}
-            </div>
-          </motion.div>
-
-          {/* RIGHT: Rival */}
-          <motion.div variants={itemVariants} className="xl:col-span-1 bg-white/80 backdrop-blur-xl border border-white rounded-[2.5rem] shadow-xl p-6 lg:p-8 relative overflow-hidden flex flex-col">
-            <div className="absolute top-0 right-0 w-40 h-40 bg-red-400/10 rounded-full blur-3xl pointer-events-none" />
-            
-            <div className="flex items-center justify-between mb-6 relative z-10">
-               <h3 className="font-black text-xl flex items-center gap-3 text-slate-800">
-                 <Swords size={20} className="text-red-500" /> Rival
-               </h3>
-               <button
-                 type="button"
-                 onClick={() => setSearchFriendModal(true)}
-                 className="text-[10px] text-blue-600 font-bold hover:text-blue-800 tracking-widest uppercase"
-               >
-                 Cari &gt;
-               </button>
-            </div>
-
-            {/* Search Rival */}
-            <div className="relative mb-4 z-10">
-              <UserPlus size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                value={newFriendName}
-                onChange={(e) => setNewFriendName(e.target.value)}
-                placeholder="Cari rival..."
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-3 py-2.5 text-sm outline-none focus:border-blue-400 focus:bg-white transition-colors text-slate-800 placeholder:text-slate-400"
-              />
-            </div>
-
-            {/* Rival List */}
-            <div className="flex-1 overflow-y-auto space-y-3 custom-scrollbar pr-1 relative z-10 max-h-[420px]">
-              {filteredFriends.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-10 text-center">
-                  <div className="w-14 h-14 rounded-full bg-slate-100 flex items-center justify-center mb-3">
-                    <Swords size={24} className="text-slate-300" />
-                  </div>
-                  <p className="text-slate-400 text-xs font-bold">Belum ada rival terdaftar atau ditemukan.</p>
-                </div>
-              ) : (
-                filteredFriends.map((friend) => (
-                  <div key={friend.id} className="relative flex items-center justify-between p-3 rounded-2xl bg-slate-50 border border-slate-100 hover:border-primary/30 hover:bg-white transition-colors group gap-2 overflow-hidden">
-                    <div className="flex items-center gap-3 cursor-pointer min-w-0 flex-1" onClick={() => setSelectedPlayerId(String(friend.id))}>
-                      <div className="relative flex-shrink-0">
-                        <img src={friend.avatar} alt={friend.name} className="w-10 h-10 rounded-full bg-white shadow-sm object-cover border border-slate-100" />
-                        <div className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-white ${friend.online ? 'bg-green-500' : 'bg-slate-400'}`} />
-                      </div>
-                      <div className="min-w-0">
-                        <h4 className="font-bold text-xs truncate text-slate-800 group-hover:text-primary transition-colors">{friend.name}</h4>
-                        <p className="text-[10px] font-space text-slate-400 truncate">{friend.username} · Lv.{friend.level} · {friend.streak} streak</p>
-                      </div>
-                    </div>
-                    <div className="flex-shrink-0 flex items-center gap-1">
-                      <button
-                        disabled={inviteStatus === 'inviting'}
-                        onClick={(e) => { e.stopPropagation(); sendInvite(String(friend.id), friend.name); }}
-                        className={`px-2.5 py-1.5 font-black rounded-lg text-[10px] transition-colors whitespace-nowrap ${inviteStatus === 'inviting' && targetId === String(friend.id)
-                            ? 'bg-yellow-400 text-yellow-950 animate-pulse'
-                            : 'bg-primary hover:bg-primary-hover text-primary-fg disabled:opacity-50 disabled:cursor-not-allowed'
-                          }`}
-                      >
-                        {inviteStatus === 'inviting' && targetId === String(friend.id) ? 'Tunggu' : 'Tantang'}
-                      </button>
-                      {inviteStatus === 'inviting' && targetId === String(friend.id) && (
-                        <button
-                          onClick={(e) => { e.stopPropagation(); cancelInvite(); }}
-                          className="px-2.5 py-1.5 font-black rounded-lg text-[10px] bg-red-500 hover:bg-red-600 text-white transition-colors whitespace-nowrap"
-                        >
-                          Batal
-                        </button>
-                      )}
-                      <button
-                        onClick={(e) => { e.stopPropagation(); handleRemoveFriend(friend.id); }}
-                        className="p-1.5 bg-red-50 hover:bg-red-100 text-red-500 rounded-lg transition-colors flex-shrink-0"
-                        title="Hapus rival"
-                        aria-label="Hapus rival"
-                      >
-                        <X size={12} />
-                      </button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </motion.div>
-        </div>
-
-      </motion.div>
 
       {/* Search Friend Modal */}
       <AnimatePresence>
@@ -1081,7 +1152,7 @@ export default function Profile() {
           >
             <motion.div
               initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-surface shadow-sm border border-border rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl flex flex-col max-h-[85vh] sm:max-h-[90vh] mx-1"
+              className="bg-surface border border-border rounded-[var(--m3-shape-large)] w-full max-w-sm overflow-hidden shadow-2xl flex flex-col max-h-[85vh] sm:max-h-[90vh] mx-1"
             >
               <div className="flex justify-between items-center p-4 border-b border-border">
                 <h3 className="font-bold text-lg">Cari Teman</h3>
@@ -1097,13 +1168,13 @@ export default function Profile() {
                     value={newFriendName}
                     onChange={(e) => setNewFriendName(e.target.value)}
                     placeholder="Masukkan username..."
-                    className="flex-1 bg-surface-subtle border border-border rounded-lg px-3 py-2 text-sm outline-none focus:border-primary/50 text-fg"
+                    className="flex-1 bg-surface-subtle border border-border rounded-[var(--m3-shape-medium)] px-3 py-2 text-sm outline-none focus:border-primary/50 text-fg"
                     disabled={isSearchingFriend}
                   />
                   <button
                     type="submit"
                     disabled={isSearchingFriend || !newFriendName.trim()}
-                    className="bg-primary text-primary-fg px-4 rounded-lg font-bold hover:bg-coin disabled:opacity-50 transition-colors"
+                    className="bg-primary text-primary-fg px-4 rounded-[var(--m3-shape-medium)] font-bold hover:bg-primary-hover disabled:opacity-50 transition-colors"
                   >
                     Cari
                   </button>
@@ -1111,28 +1182,28 @@ export default function Profile() {
 
                 {isSearchingFriend ? (
                   <div className="flex flex-col items-center justify-center py-8 text-fg-muted">
-                    <div className="animate-spin w-8 h-8 border-4 border-primary/20 border-t-skd-accent rounded-full mb-3" />
+                    <div className="animate-spin w-8 h-8 border-4 border-primary/20 border-t-primary rounded-full mb-3" />
                     <p className="text-sm">Mencari pemain...</p>
                   </div>
                 ) : searchFriendError ? (
-                  <div className="bg-danger/10 border border-danger/20 rounded-xl p-6 flex flex-col items-center text-center text-red-400 mt-2">
+                  <div className="bg-danger/10 border border-danger/20 rounded-[var(--m3-shape-medium)] p-6 flex flex-col items-center text-center text-danger mt-2">
                     <UserPlus size={32} className="mb-2 opacity-50" />
                     <p className="text-sm font-bold">Pemain tidak ditemukan</p>
                     <p className="text-xs mt-1 opacity-70">Pastikan username yang dimasukkan benar.</p>
                   </div>
                 ) : searchFriendResult && (
-                  <div 
+                  <div
                     onClick={() => {
                       setSelectedPlayerId(searchFriendResult.id);
                       setSearchFriendModal(false);
                     }}
-                    className="bg-surface-subtle border border-border rounded-xl p-4 flex items-center justify-between cursor-pointer hover:bg-surface-subtle/50 transition-colors group"
+                    className="bg-surface-subtle border border-border rounded-[var(--m3-shape-medium)] p-4 flex items-center justify-between cursor-pointer hover:bg-surface transition-colors group"
                   >
                     <div className="flex items-center gap-4">
                       <img
                         src={searchFriendResult.selected_avatar ? resolvePlayerAvatar(searchFriendResult.selected_avatar, availableCharacters, searchFriendResult.username) : dicebearUrl(searchFriendResult.username)}
                         alt={searchFriendResult.username}
-                        className="w-14 h-14 rounded-full bg-surface shadow-sm object-cover border border-border"
+                        className="w-14 h-14 rounded-full bg-surface object-cover border border-border"
                       />
                       <div>
                         <h4 className="font-bold text-fg group-hover:text-primary transition-colors">@{searchFriendResult.username}</h4>
@@ -1141,7 +1212,7 @@ export default function Profile() {
                         </div>
                       </div>
                     </div>
-                    <div className="bg-surface-subtle p-2 rounded-full group-hover:bg-primary group-hover:text-primary-fg transition-all">
+                    <div className="bg-surface p-2 rounded-full group-hover:bg-primary group-hover:text-primary-fg transition-all border border-border">
                       <UserPlus size={16} />
                     </div>
                   </div>
@@ -1151,6 +1222,7 @@ export default function Profile() {
           </motion.div>
         )}
       </AnimatePresence>
+
       {/* Follow Details Modal */}
       <AnimatePresence>
         {isFollowModalOpen && (
@@ -1160,7 +1232,7 @@ export default function Profile() {
           >
             <motion.div
               initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-surface shadow-sm border border-border rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl flex flex-col max-h-[80vh]"
+              className="bg-surface border border-border rounded-[var(--m3-shape-large)] w-full max-w-sm overflow-hidden shadow-2xl flex flex-col max-h-[80vh]"
             >
               <div className="flex justify-between items-center p-4 border-b border-border">
                 <h3 className="font-bold text-lg">{followModalTab === 'mengikuti' ? 'Mengikuti' : 'Pengikut'}</h3>
@@ -1187,14 +1259,14 @@ export default function Profile() {
               <div className="p-4 overflow-y-auto flex-1 custom-scrollbar min-h-[250px]">
                 {isFollowListLoading ? (
                   <div className="flex justify-center items-center h-40">
-                    <div className="animate-spin w-8 h-8 border-4 border-primary/20 border-t-skd-accent rounded-full" />
+                    <div className="animate-spin w-8 h-8 border-4 border-primary/20 border-t-primary rounded-full" />
                   </div>
                 ) : (
                   <>
                     {followModalTab === 'mengikuti' && (
                       followingList.length === 0 ? (
-                        <div className="flex flex-col items-center justify-center h-40 text-center opacity-50">
-                          <UserPlus size={32} className="mb-2" />
+                        <div className="flex flex-col items-center justify-center h-40 text-center text-fg-muted">
+                          <UserPlus size={32} className="mb-2 opacity-50" />
                           <p className="text-sm">Tidak ada yang diikuti.</p>
                         </div>
                       ) : (
@@ -1203,16 +1275,16 @@ export default function Profile() {
                             const p = item.profiles;
                             if (!p) return null;
                             return (
-                              <div key={item.id} onClick={() => setSelectedPlayerId(p.id)} className="flex items-center gap-3 bg-surface-subtle p-3 rounded-xl border border-border cursor-pointer hover:bg-surface-subtle/50 transition-colors group">
+                              <div key={item.id} onClick={() => setSelectedPlayerId(p.id)} className="flex items-center gap-3 bg-surface-subtle p-3 rounded-[var(--m3-shape-medium)] border border-border cursor-pointer hover:bg-surface transition-colors group">
                                 <img
                                   src={p.selected_avatar ? resolvePlayerAvatar(p.selected_avatar, availableCharacters, p.username) : dicebearUrl(p.username)}
                                   alt={p.username}
-                                  className="w-10 h-10 rounded-full bg-surface shadow-sm object-cover"
+                                  className="w-10 h-10 rounded-full bg-surface object-cover"
                                 />
                                 <div className="min-w-0 flex-1">
                                   <h4 className="font-bold text-sm text-fg group-hover:text-primary transition-colors">@{p.username}</h4>
                                   <p className="text-[10px] text-premium font-bold">Skor: {p.score}</p>
-                                  <button type="button" onClick={(e) => { e.stopPropagation(); void handleFollowBack(p.id); }} className="mt-1 text-[10px] font-bold text-primary border border-primary/20 bg-primary/10 hover:bg-primary hover:text-primary-fg rounded-lg px-2 py-1">Ikuti balik</button>
+                                  <button type="button" onClick={(e) => { e.stopPropagation(); void handleFollowBack(p.id); }} className="mt-1 text-[10px] font-bold text-primary border border-primary/20 bg-primary/10 hover:bg-primary hover:text-primary-fg rounded-[var(--m3-shape-medium)] px-2 py-1">Ikuti balik</button>
                                 </div>
                               </div>
                             );
@@ -1223,8 +1295,8 @@ export default function Profile() {
 
                     {followModalTab === 'pengikut' && (
                       followersList.length === 0 ? (
-                        <div className="flex flex-col items-center justify-center h-40 text-center opacity-50">
-                          <UserPlus size={32} className="mb-2" />
+                        <div className="flex flex-col items-center justify-center h-40 text-center text-fg-muted">
+                          <UserPlus size={32} className="mb-2 opacity-50" />
                           <p className="text-sm">Tidak ada pengikut.</p>
                         </div>
                       ) : (
@@ -1233,16 +1305,16 @@ export default function Profile() {
                             const p = item.profiles;
                             if (!p) return null;
                             return (
-                              <div key={item.id} onClick={() => setSelectedPlayerId(p.id)} className="flex items-center gap-3 bg-surface-subtle p-3 rounded-xl border border-border cursor-pointer hover:bg-surface-subtle/50 transition-colors group">
+                              <div key={item.id} onClick={() => setSelectedPlayerId(p.id)} className="flex items-center gap-3 bg-surface-subtle p-3 rounded-[var(--m3-shape-medium)] border border-border cursor-pointer hover:bg-surface transition-colors group">
                                 <img
                                   src={p.selected_avatar ? resolvePlayerAvatar(p.selected_avatar, availableCharacters, p.username) : dicebearUrl(p.username)}
                                   alt={p.username}
-                                  className="w-10 h-10 rounded-full bg-surface shadow-sm object-cover"
+                                  className="w-10 h-10 rounded-full bg-surface object-cover"
                                 />
                                 <div className="min-w-0 flex-1">
                                   <h4 className="font-bold text-sm text-fg group-hover:text-primary transition-colors">@{p.username}</h4>
                                   <p className="text-[10px] text-premium font-bold">Skor: {p.score}</p>
-                                  <button type="button" onClick={(e) => { e.stopPropagation(); void handleFollowBack(p.id); }} className="mt-1 text-[10px] font-bold text-primary border border-primary/20 bg-primary/10 hover:bg-primary hover:text-primary-fg rounded-lg px-2 py-1">Ikuti balik</button>
+                                  <button type="button" onClick={(e) => { e.stopPropagation(); void handleFollowBack(p.id); }} className="mt-1 text-[10px] font-bold text-primary border border-primary/20 bg-primary/10 hover:bg-primary hover:text-primary-fg rounded-[var(--m3-shape-medium)] px-2 py-1">Ikuti balik</button>
                                 </div>
                               </div>
                             );
@@ -1257,11 +1329,11 @@ export default function Profile() {
           </motion.div>
         )}
       </AnimatePresence>
-      
+
       {/* Universal Player Profile Modal */}
       {selectedPlayerId && (
-        <PlayerProfileModal 
-          playerId={selectedPlayerId} 
+        <PlayerProfileModal
+          playerId={selectedPlayerId}
           onClose={() => setSelectedPlayerId(null)}
           existingRivalIds={friends.map(f => String(f.id))}
           onSocialChange={() => { void refreshSocial(); }}

@@ -414,6 +414,91 @@ export const createPvpRoom = async (hostId: string, code: string): Promise<any> 
   return data;
 };
 
+/**
+ * Agregat progres belajar dari quiz_results (kolom ringan saja).
+ *
+ * Sengaja TIDAK memilih `questions_json` / `answers_json` / `powerups_used`:
+ * ketiganya menyimpan objek soal penuh (termasuk pembahasan) sehingga payload
+ * bisa ratusan KB–MB untuk user dengan ratusan attempt. Kolom yang dipakai di
+ * bawah ini sudah diverifikasi ada di production (quiz_results).
+ */
+export interface QuizResultAggregate {
+  /** Total attempt (count exact dari server, bukan panjang array terbatas). */
+  totalAttempts: number;
+  /** Jumlah attempt per mode. */
+  perMode: Record<string, number>;
+  /** Skor tertinggi mode survival (sumber server, bukan kolom profiles). */
+  bestSurvivalScore: number;
+  /** Rata-rata akurasi per attempt (persen, 1 desimal) — 0 bila belum ada data. */
+  accuracyPercent: number;
+  /** Total durasi semua attempt (detik). */
+  totalSeconds: number;
+  /** Attempt yang passed_overall (hanya bermakna untuk mode tryout). */
+  passedAttempts: number;
+}
+
+const EMPTY_AGGREGATE: QuizResultAggregate = {
+  totalAttempts: 0,
+  perMode: {},
+  bestSurvivalScore: 0,
+  accuracyPercent: 0,
+  totalSeconds: 0,
+  passedAttempts: 0,
+};
+
+export async function getQuizResultAggregate(userId: string): Promise<QuizResultAggregate> {
+  if (!supabase) return EMPTY_AGGREGATE;
+
+  try {
+    const { data, error, count } = await supabase
+      .from('quiz_results')
+      .select('mode, score, accuracy, time_spent_seconds, passed_overall', { count: 'exact' })
+      .eq('user_id', userId);
+
+    if (error) throw error;
+
+    const rows = (data ?? []) as Array<{
+      mode: string | null;
+      score: number | null;
+      accuracy: number | null;
+      time_spent_seconds: number | null;
+      passed_overall: boolean | null;
+    }>;
+
+    let accuracySum = 0;
+    let accuracyCount = 0;
+    let totalSeconds = 0;
+    let bestSurvivalScore = 0;
+    let passedAttempts = 0;
+    const perMode: Record<string, number> = {};
+
+    rows.forEach((row) => {
+      if (typeof row.accuracy === 'number') {
+        accuracySum += row.accuracy;
+        accuracyCount += 1;
+      }
+      totalSeconds += row.time_spent_seconds ?? 0;
+      if (row.mode) perMode[row.mode] = (perMode[row.mode] ?? 0) + 1;
+      if (row.mode === 'survival') {
+        bestSurvivalScore = Math.max(bestSurvivalScore, row.score ?? 0);
+      }
+      if (row.passed_overall) passedAttempts += 1;
+    });
+
+    return {
+      totalAttempts: count ?? rows.length,
+      perMode,
+      bestSurvivalScore,
+      accuracyPercent: accuracyCount > 0 ? Math.round((accuracySum / accuracyCount) * 10) / 10 : 0,
+      totalSeconds,
+      passedAttempts,
+    };
+  } catch (err) {
+    console.error('Gagal mengambil agregat quiz_results:', err);
+    return EMPTY_AGGREGATE;
+  }
+}
+
 export async function getUserAnalytics(userId: string) {
   if (!supabase) return null;
   
