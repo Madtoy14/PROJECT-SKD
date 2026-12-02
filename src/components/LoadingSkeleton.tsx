@@ -1,31 +1,37 @@
 // Profile Page Skeleton
 export function ProfileSkeleton() {
   return (
-    <div className="animate-pulse space-y-6 p-4 md:p-8">
-      {/* Header Section */}
-      <div className="flex items-center gap-4">
-        <div className="w-24 h-24 md:w-32 md:h-32 bg-surface-subtle rounded-full" />
-        <div className="flex-1 space-y-3">
-          <div className="h-8 bg-surface-subtle rounded w-48" />
-          <div className="h-5 bg-surface-subtle rounded w-64" />
-          <div className="h-4 bg-surface-subtle rounded w-32" />
+    <div className="animate-pulse max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-28 space-y-8">
+      <div className="flex items-center justify-between">
+        <div className="h-7 w-28 bg-surface-subtle rounded-lg" />
+        <div className="w-10 h-10 bg-surface-subtle rounded-2xl" />
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-[410px_1fr] xl:grid-cols-[450px_1fr] gap-7 lg:gap-9 items-start">
+        {/* Character Studio Skeleton */}
+        <div className="rounded-[28px] border border-border bg-surface overflow-hidden">
+          <div className="h-72 sm:h-80 lg:h-96 bg-surface-subtle" />
+          <div className="p-4 flex gap-3 overflow-hidden">
+            {[1, 2, 3, 4].map(i => (
+              <div key={i} className="w-20 h-24 shrink-0 bg-surface-subtle rounded-2xl" />
+            ))}
+          </div>
         </div>
-      </div>
 
-      {/* Stats Grid */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        {[1, 2, 3, 4].map(i => (
-          <div key={i} className="h-24 bg-surface-subtle rounded-2xl" />
-        ))}
-      </div>
-
-      {/* Badge Section */}
-      <div className="space-y-4">
-        <div className="h-6 bg-surface-subtle rounded w-32" />
-        <div className="grid grid-cols-3 md:grid-cols-5 gap-4">
-          {[1, 2, 3, 4, 5].map(i => (
-            <div key={i} className="h-20 bg-surface-subtle rounded-xl" />
-          ))}
+        {/* Player Profile & Analytics Skeleton */}
+        <div className="space-y-6">
+          <div className="space-y-3 pb-5 border-b border-border">
+            <div className="h-5 w-32 bg-surface-subtle rounded-full" />
+            <div className="h-9 w-56 bg-surface-subtle rounded-lg" />
+            <div className="h-3 w-full bg-surface-subtle rounded-full" />
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {[1, 2, 3, 4].map(i => (
+              <div key={i} className="h-20 bg-surface-subtle rounded-2xl" />
+            ))}
+          </div>
+          <div className="h-44 bg-surface-subtle rounded-3xl" />
+          <div className="h-64 bg-surface-subtle rounded-3xl" />
         </div>
       </div>
     </div>

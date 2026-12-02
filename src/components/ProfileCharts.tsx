@@ -30,20 +30,20 @@ interface Props {
 
 export default function ProfileCharts({ radarData, radarOptions, lineData, lineOptions }: Props) {
   return (
-    <div className="flex flex-col gap-5 mb-4">
-      <div className="flex flex-col">
-        <h4 className="text-[11px] font-bold tracking-wider text-amber-600 mb-2">
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 sm:gap-6 items-start">
+      <div className="flex flex-col rounded-2xl bg-surface-subtle/60 border border-border/70 p-3.5 sm:p-4">
+        <h4 className="text-[11px] font-bold tracking-wider uppercase text-amber-700 mb-2">
           SKD Balance AI
         </h4>
-        <div className="w-full h-[200px]">
+        <div className="w-full h-[195px]">
           <Radar data={radarData as any} options={radarOptions as any} />
         </div>
       </div>
-      <div className="flex flex-col">
-        <h4 className="text-[11px] font-bold tracking-wider text-emerald-600 mb-2">
+      <div className="flex flex-col rounded-2xl bg-surface-subtle/60 border border-border/70 p-3.5 sm:p-4">
+        <h4 className="text-[11px] font-bold tracking-wider uppercase text-emerald-700 mb-2">
           Trend Skor (7 Hari)
         </h4>
-        <div className="w-full h-[180px]">
+        <div className="w-full h-[195px]">
           <Line data={lineData as any} options={lineOptions as any} />
         </div>
       </div>
