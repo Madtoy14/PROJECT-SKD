@@ -13,8 +13,9 @@ import {
   fetchAvailableCharacters, getUserAnalytics,
   getQuizResultAggregate, type QuizResultAggregate,
 } from '../lib/supabase';
-import { getFollowCounts, getMutualRivals, unfollowUser, sendFriendRequest } from '../lib/supabaseHelpers';
+import { getFollowCounts, getMutualRivals, unfollowUser, sendFriendRequest, getFollowList, searchProfiles, getRecommendedProfiles, type FollowListItem, type ProfileSearchResult } from '../lib/supabaseHelpers';
 import type { UserProfile, Character } from '../lib/supabase';
+import { buildAvailableCharacters } from '../lib/avatar';
 import { ProfileSkeleton } from '../components/LoadingSkeleton';
 import PlayerProfileModal from '../components/PlayerProfileModal';
 import RankBadge from '../components/RankBadge';
@@ -57,6 +58,40 @@ const SCHOOLS = [
   { id: 'ipdn', name: 'IPDN' },
   { id: 'poltekim', name: 'Poltekimipas' },
 ];
+
+/** Normalisasi target kedinasan ke id SCHOOLS (data lama bisa tersimpan 'IPDN'). */
+const normalizeTargetId = (value?: string | null): string => {
+  const clean = String(value || '').trim().toLowerCase();
+  return SCHOOLS.some((s) => s.id === clean) ? clean : 'ipdn';
+};
+
+const targetDisplayName = (value?: string | null): string =>
+  SCHOOLS.find((s) => s.id === normalizeTargetId(value))?.name || 'SEKOLAH KEDINASAN';
+
+/** Username dinormalisasi seperti tampilannya: huruf kecil, tanpa spasi. */
+const normalizeUsername = (value: string): string =>
+  value.trim().toLowerCase().replace(/\s+/g, '');
+
+const validateUsername = (value: string): string | null => {
+  if (value.length < 3) return 'Username minimal 3 karakter.';
+  if (value.length > 15) return 'Username maksimal 15 karakter.';
+  if (!/^[a-z0-9_]+$/.test(value)) return 'Username hanya boleh huruf, angka, dan underscore (_).';
+  return null;
+};
+
+/** Satu sumber kebenaran kondisi buka lencana (dipakai grid & pin). */
+const isBadgeUnlocked = (badgeId: number, p: UserProfile | null): boolean => {
+  if (!p) return false;
+  switch (badgeId) {
+    case 1: return (p.total_correct_answers || 0) >= 100;
+    case 2: return (p.highest_survival_score || 0) >= 10;
+    case 3: return (p.total_quizzes_completed || 0) >= 10;
+    case 4: return (p.total_correct_answers || 0) >= 500;
+    case 5: return (p.total_quizzes_completed || 0) >= 50;
+    case 6: return (p.total_pvp_wins || 0) >= 5;
+    default: return false;
+  }
+};
 
 // Target progres untuk cincin "Performa Belajar". Semua diambil dari ambang
 // badge yang memang ada di ALL_BADGES_DATA, bukan angka karangan.
@@ -283,40 +318,45 @@ export default function Profile() {
   const [followModalTab, setFollowModalTab] = useState<'mengikuti' | 'pengikut'>('mengikuti');
 
   // Form edit states
+  const [nicknameInput, setNicknameInput] = useState('');
   const [usernameInput, setUsernameInput] = useState('');
+  // Avatar yang sedang dipakai (ditampilkan di showcase) vs. yang baru
+  // dipilih di koleksi (belum tersimpan sampai tombol Pakai ditekan).
+  const [equippedAvatar, setEquippedAvatar] = useState<Character | null>(null);
   const [selectedAvatar, setSelectedAvatar] = useState<Character | null>(null);
-  const [pinnedBadges, setPinnedBadges] = useState<number[]>([1, 2, 3]);
-  const [targetKedinasan, setTargetKedinasan] = useState('IPDN');
+  const [avatarEquipBusy, setAvatarEquipBusy] = useState(false);
+  const [pinnedBadges, setPinnedBadges] = useState<number[]>([]);
+  const [targetKedinasan, setTargetKedinasan] = useState('ipdn');
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const [friends, setFriends] = useState<any[]>([]);
   const [newFriendName, setNewFriendName] = useState('');
 
   // Follow stats & Search friend
   const [followersCount, setFollowersCount] = useState(0);
   const [followingCount, setFollowingCount] = useState(0);
-  const [followersList, setFollowersList] = useState<any[]>([]);
-  const [followingList, setFollowingList] = useState<any[]>([]);
+  const [followCountsError, setFollowCountsError] = useState<string | null>(null);
+  const [followersList, setFollowersList] = useState<FollowListItem[]>([]);
+  const [followingList, setFollowingList] = useState<FollowListItem[]>([]);
   const [isFollowListLoading, setIsFollowListLoading] = useState(false);
+  const [followListError, setFollowListError] = useState<string | null>(null);
+  const [followingIds, setFollowingIds] = useState<Set<string>>(new Set());
+  const [followActionId, setFollowActionId] = useState<string | null>(null);
   const [searchFriendModal, setSearchFriendModal] = useState(false);
-  const [searchFriendResult, setSearchFriendResult] = useState<any>(null);
-  const [searchFriendError, setSearchFriendError] = useState(false);
+  const [friendSearchInput, setFriendSearchInput] = useState('');
+  const [searchResults, setSearchResults] = useState<ProfileSearchResult[] | null>(null);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [isSearchingFriend, setIsSearchingFriend] = useState(false);
+  const [recommendations, setRecommendations] = useState<ProfileSearchResult[]>([]);
+  const [isRecLoading, setIsRecLoading] = useState(false);
+  const [recError, setRecError] = useState<string | null>(null);
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
 
   // Dynamic Badges based on Profile
-  const dynamicBadges = ALL_BADGES_DATA.map(badge => {
-    let unlocked = false;
-    if (profile) {
-      switch (badge.id) {
-        case 1: unlocked = (profile.total_correct_answers || 0) >= 100; break;
-        case 2: unlocked = (profile.highest_survival_score || 0) >= 10; break;
-        case 3: unlocked = (profile.total_quizzes_completed || 0) >= 10; break;
-        case 4: unlocked = (profile.total_correct_answers || 0) >= 500; break;
-        case 5: unlocked = (profile.total_quizzes_completed || 0) >= 50; break;
-        case 6: unlocked = (profile.total_pvp_wins || 0) >= 5; break;
-      }
-    }
-    return { ...badge, unlocked };
-  });
+  const dynamicBadges = ALL_BADGES_DATA.map(badge => ({
+    ...badge,
+    unlocked: isBadgeUnlocked(badge.id, profile),
+  }));
 
   // Invite toast state
   const [inviteToast, setInviteToast] = useState('');
@@ -330,38 +370,42 @@ export default function Profile() {
   };
   useEffect(() => {
     fetchAvailableCharacters().then(chars => {
-      // OVERRIDE: Map existing database character IDs (or defaults) to animal avatars 1-10
-      const mappedChars: Character[] = Array.from({ length: 10 }, (_, i) => {
-        const num = i + 1;
-        const existingChar = chars[i];
-        return {
-          id: existingChar ? existingChar.id : String(num),
-          name: `Avatar ${num}`,
-          gender: existingChar?.gender ?? 'male',
-          image_url: supabase ? supabase.storage.from('avatars').getPublicUrl(`${num}.png`).data.publicUrl : '',
-          is_free: existingChar ? existingChar.is_free : (num === 1)
-        };
-      });
+      // Nama resmi karakter berasal dari buildAvailableCharacters
+      // (PENGU … LUNA, sesuai urutan file Storage 1.png … 10.png).
+      const mappedChars: Character[] = buildAvailableCharacters(chars);
       setAvailableCharacters(mappedChars);
 
       fetchProfile()
         .then(p => {
           if (!p) return;
           setProfile(p);
-          setUsernameInput(p.nickname || p.username);
-          setTargetKedinasan(p.target_kedinasan || 'IPDN');
+          setNicknameInput(p.nickname || p.username);
+          setUsernameInput(p.username);
+          setTargetKedinasan(normalizeTargetId(p.target_kedinasan));
+          // Muat pin tersimpan, tapi hanya yang masih terbuka saat ini.
+          setPinnedBadges((p.pinned_badges || []).filter(id => isBadgeUnlocked(id, p)).slice(0, 3));
 
           const currentEquipped =
             mappedChars.find(o => o.id === p.selected_avatar) ||
             mappedChars.find((_, idx) => String(idx + 1) === p.selected_avatar) ||
             mappedChars[0] || null;
+          setEquippedAvatar(currentEquipped);
           setSelectedAvatar(currentEquipped);
 
           // Social: tabel friends only (mutual = rival). No dual-write profiles.friends.
           if (isSupabaseConfigured()) {
-            getFollowCounts(p.id).then(({ followers, following }) => {
+            getFollowCounts(p.id).then(({ followers, following, error }) => {
+              if (error) {
+                // Jumlah gagal dimuat bukan 0 — tampilkan strip error, bukan angka palsu.
+                setFollowCountsError(error);
+                return;
+              }
+              setFollowCountsError(null);
               setFollowersCount(followers);
               setFollowingCount(following);
+            });
+            getFollowList(p.id, 'mengikuti').then(({ items }) => {
+              setFollowingIds(new Set(items.map(i => i.id)));
             });
             getMutualRivals(p.id).then(list => setFriends(list));
             getUserAnalytics(p.id).then(a => setAnalytics(a));
@@ -430,7 +474,12 @@ export default function Profile() {
       return;
     }
     setFriends(prev => prev.filter(f => String(f.id) !== String(id)));
-    getFollowCounts(profile.id).then(({ followers, following }) => {
+    getFollowCounts(profile.id).then(({ followers, following, error }) => {
+      if (error) {
+        setFollowCountsError(error);
+        return;
+      }
+      setFollowCountsError(null);
       setFollowersCount(followers);
       setFollowingCount(following);
     });
@@ -439,80 +488,136 @@ export default function Profile() {
 
   const refreshSocial = async () => {
     if (!profile) return;
-    const [{ followers, following }, rivals] = await Promise.all([
+    const [{ followers, following, error }, rivals, followingRes] = await Promise.all([
       getFollowCounts(profile.id),
       getMutualRivals(profile.id),
+      getFollowList(profile.id, 'mengikuti'),
     ]);
-    setFollowersCount(followers);
-    setFollowingCount(following);
+    if (error) {
+      setFollowCountsError(error);
+    } else {
+      setFollowCountsError(null);
+      setFollowersCount(followers);
+      setFollowingCount(following);
+    }
     setFriends(rivals);
+    setFollowingIds(new Set(followingRes.items.map(i => i.id)));
   };
-  const handleSearchProfile = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const searchVal = newFriendName.trim().replace(/^@/, '');
-    if (!searchVal || !profile) return;
+
+  /** Muat ulang daftar pengikut/mengikuti untuk tab yang diminta, dengan state error. */
+  const reloadFollowList = async (tab: 'mengikuti' | 'pengikut' = followModalTab) => {
+    if (!profile) return;
+    setIsFollowListLoading(true);
+    setFollowListError(null);
+    const { items, error } = await getFollowList(profile.id, tab);
+    if (error) {
+      setFollowListError(error);
+      if (tab === 'pengikut') setFollowersList([]);
+      else setFollowingList([]);
+    } else if (tab === 'pengikut') {
+      setFollowersList(items);
+    } else {
+      setFollowingList(items);
+    }
+    setIsFollowListLoading(false);
+  };
+
+  /** Buka modal daftar pengikut/mengikuti dan muat tab yang diminta. */
+  const openFollowModal = (tab: 'mengikuti' | 'pengikut') => {
+    setFollowModalTab(tab);
+    setIsFollowModalOpen(true);
+    void reloadFollowList(tab);
+  };
+
+  /** Ganti tab daftar pengikut/mengikuti dan muat ulang isinya. */
+  const switchFollowTab = (tab: 'mengikuti' | 'pengikut') => {
+    setFollowModalTab(tab);
+    void reloadFollowList(tab);
+  };
+
+  /** Ikuti / berhenti mengikuti dari daftar atau hasil pencarian. */
+  const handleToggleFollow = async (targetId: string, targetName: string) => {
+    if (!profile || followActionId) return;
+    const isNowFollowing = followingIds.has(targetId);
+    setFollowActionId(targetId);
+    try {
+      const ok = isNowFollowing
+        ? await unfollowUser(profile.id, targetId)
+        : await sendFriendRequest(profile.id, targetId);
+      if (!ok) {
+        showToast(isNowFollowing ? 'Gagal berhenti mengikuti.' : 'Gagal mengikuti pemain.', 'error');
+        return;
+      }
+      setFollowingIds(prev => {
+        const next = new Set(prev);
+        if (isNowFollowing) next.delete(targetId);
+        else next.add(targetId);
+        return next;
+      });
+      if (isNowFollowing) {
+        setFollowingList(prev => prev.filter(i => i.id !== targetId));
+      }
+      await refreshSocial();
+      showToast(
+        isNowFollowing ? `Berhenti mengikuti ${targetName}.` : `Sekarang mengikuti ${targetName}.`,
+        'success'
+      );
+    } finally {
+      setFollowActionId(null);
+    }
+  };
+
+  const loadRecommendations = async () => {
+    if (!profile) return;
+    setIsRecLoading(true);
+    setRecError(null);
+    const { results, error } = await getRecommendedProfiles(profile.id);
+    if (error) {
+      setRecError(error);
+      setRecommendations([]);
+    } else {
+      setRecommendations(results);
+    }
+    setIsRecLoading(false);
+  };
+
+  /** Buka modal Cari Teman: reset pencarian lalu muat rekomendasi dari database. */
+  const openSearchFriendModal = () => {
+    setFriendSearchInput('');
+    setSearchResults(null);
+    setSearchError(null);
+    setSearchFriendModal(true);
+    void loadRecommendations();
+  };
+
+  const runSearchProfile = async (searchVal: string) => {
+    if (!searchVal || !profile || isSearchingFriend) return;
 
     setIsSearchingFriend(true);
-    setSearchFriendResult(null);
-    setSearchFriendError(false);
+    setSearchResults(null);
+    setSearchError(null);
     try {
-      const { data } = await supabase!
-        .from('profiles')
-        .select('id, username, score, selected_avatar')
-        .ilike('username', searchVal)
-        .neq('id', profile.id) // Jangan cari diri sendiri
-        .maybeSingle();
-
-      if (data) {
-        setSearchFriendResult(data);
+      const { results, error } = await searchProfiles(searchVal, profile.id);
+      if (error) {
+        // Gagal query bukan berarti hasil kosong.
+        setSearchError(error);
+        setSearchResults(null);
       } else {
-        setSearchFriendError(true);
+        setSearchResults(results);
       }
     } catch (err) {
       console.error(err);
-      setSearchFriendError(true);
-    }
-    setIsSearchingFriend(false);
-  };
-
-  const handleFollowBack = async (targetId: string) => {
-    if (!profile) return;
-    const ok = await sendFriendRequest(profile.id, targetId);
-    if (ok) {
-      await refreshSocial();
-      showToast('Sekarang mengikuti pemain ini.', 'success');
-    } else {
-      showToast('Gagal mengikuti pemain.', 'error');
+      setSearchError('Gagal mencari pemain.');
+      setSearchResults(null);
+    } finally {
+      setIsSearchingFriend(false);
     }
   };
 
-  useEffect(() => {
-    if (isFollowModalOpen && profile) {
-      setIsFollowListLoading(true);
-      const fetchFollowData = async () => {
-        try {
-          if (followModalTab === 'pengikut') {
-            const { data } = await supabase!.from('friends')
-              .select('id, user_id, profiles!friends_user_id_fkey(id, username, selected_avatar, score)')
-              .eq('friend_id', profile.id)
-              .eq('status', 'accepted');
-            setFollowersList(data || []);
-          } else {
-            const { data } = await supabase!.from('friends')
-              .select('id, friend_id, profiles!friends_friend_id_fkey(id, username, selected_avatar, score)')
-              .eq('user_id', profile.id)
-              .eq('status', 'accepted');
-            setFollowingList(data || []);
-          }
-        } catch (err) {
-          console.error("Gagal menarik data pertemanan", err);
-        } finally {
-          setIsFollowListLoading(false);
-        }
-      };
-      fetchFollowData();
-    }
-  }, [isFollowModalOpen, followModalTab, profile]);
+  const handleSearchProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await runSearchProfile(friendSearchInput.trim().replace(/^@/, ''));
+  };
 
   const togglePinBadge = (id: number) => {
     setPinnedBadges(prev => {
@@ -527,27 +632,94 @@ export default function Profile() {
     });
   };
   const handleSaveProfile = async () => {
-    if (!profile || !selectedAvatar) return;
+    if (!profile || isSavingProfile) return;
 
-    // Check lock status for avatar
-    const isUnlocked = selectedAvatar.is_free || profile.unlocked_avatars?.includes(selectedAvatar.id);
-    if (!isUnlocked) {
-      showToast(`Kostum "${selectedAvatar.name}" belum dibeli di Toko!`, 'error');
+    const nickname = nicknameInput.trim();
+    const username = normalizeUsername(usernameInput);
+    if (!nickname) {
+      setSaveError('Nama panggilan tidak boleh kosong.');
       return;
     }
-    const updatedProfile = await updateProfile({
-      username: usernameInput || profile.username,
-      nickname: usernameInput || profile.nickname,
-      selected_avatar: selectedAvatar.id,
-      target_kedinasan: targetKedinasan
-    });
-
-    setProfile(updatedProfile);
-    setIsEditProfileOpen(false);
-    showToast('Profil berhasil diperbarui!', 'success');
-    if (updatedProfile) {
-      window.dispatchEvent(new CustomEvent('skd:profile-updated', { detail: updatedProfile }));
+    if (nickname.length > 15) {
+      setSaveError('Nama panggilan maksimal 15 karakter.');
+      return;
     }
+    const usernameError = validateUsername(username);
+    if (usernameError) {
+      setSaveError(usernameError);
+      return;
+    }
+
+    setSaveError('');
+    setIsSavingProfile(true);
+    try {
+      const updatedProfile = await updateProfile({
+        username,
+        nickname,
+        // Lencana yang disematkan; pencapaian (profiles.badges) tidak disentuh.
+        pinned_badges: pinnedBadges.filter(id => isBadgeUnlocked(id, profile)).slice(0, 3),
+        target_kedinasan: normalizeTargetId(targetKedinasan),
+      });
+      if (!updatedProfile) {
+        // Gagal tersimpan (mis. username sudah dipakai): modal tetap terbuka,
+        // input pengguna dipertahankan, dan loading selalu direset.
+        setSaveError('Gagal menyimpan profil. Username mungkin sudah dipakai, coba username lain.');
+        return;
+      }
+      setProfile(updatedProfile);
+      setIsEditProfileOpen(false);
+      showToast('Profil berhasil diperbarui!', 'success');
+      window.dispatchEvent(new CustomEvent('skd:profile-updated', { detail: updatedProfile }));
+    } catch (err) {
+      console.error('Gagal menyimpan profil:', err);
+      setSaveError('Terjadi kesalahan saat menyimpan. Coba lagi.');
+    } finally {
+      setIsSavingProfile(false);
+    }
+  };
+
+  /** Pakai karakter yang dipilih di koleksi — hanya setelah DB mengonfirmasi. */
+  const handleEquipAvatar = async () => {
+    if (!profile || !selectedAvatar || avatarEquipBusy) return;
+    const char = selectedAvatar;
+    const isUnlocked = char.is_free || profile.unlocked_avatars?.includes(char.id);
+    if (!isUnlocked) {
+      showToast(`Kostum "${char.name}" belum dibeli di Toko!`, 'error');
+      return;
+    }
+    if (equippedAvatar?.id === char.id) {
+      setSelectedAvatar(null);
+      return;
+    }
+    setAvatarEquipBusy(true);
+    try {
+      const updatedProfile = await updateProfile({ selected_avatar: char.id });
+      if (!updatedProfile) {
+        showToast('Gagal memakai karakter. Coba lagi.', 'error');
+        return;
+      }
+      setProfile(updatedProfile);
+      setEquippedAvatar(char);
+      setSelectedAvatar(null);
+      showToast(`Karakter ${char.name} berhasil dipakai!`, 'success');
+      window.dispatchEvent(new CustomEvent('skd:profile-updated', { detail: updatedProfile }));
+    } catch (err) {
+      console.error('Gagal memakai karakter:', err);
+      showToast('Gagal memakai karakter. Coba lagi.', 'error');
+    } finally {
+      setAvatarEquipBusy(false);
+    }
+  };
+
+  /** Buka modal edit dengan nilai profil saat ini (buang error simpan lama). */
+  const openEditProfile = () => {
+    if (!profile) return;
+    setNicknameInput(profile.nickname || profile.username);
+    setUsernameInput(profile.username);
+    setTargetKedinasan(normalizeTargetId(profile.target_kedinasan));
+    setPinnedBadges((profile.pinned_badges || []).filter(id => isBadgeUnlocked(id, profile)).slice(0, 3));
+    setSaveError('');
+    setIsEditProfileOpen(true);
   };
   // Dynamic Level XP Progression
   const levelXPRequired = profile ? profile.level * 1000 : 15000;
@@ -577,7 +749,7 @@ export default function Profile() {
   ).length;
   const unlockedBadgesCount = dynamicBadges.filter((badge) => badge.unlocked).length;
   const activeShowcaseUrl =
-    selectedAvatar?.image_url ||
+    equippedAvatar?.image_url ||
     (supabase ? supabase.storage.from('avatars').getPublicUrl('1.png').data.publicUrl : '') ||
     avatarPdh;
 
@@ -634,13 +806,13 @@ export default function Profile() {
           {/* 1. PRIMARY HERO COMPOSITION:                                  */}
           {/*    Desktop: Left (Character Showcase + Avatar Collection)    */}
           {/*             Right (Player Identity, Stats & Analytics)       */}
-          {/*    Mobile:  Showcase -> Avatar Collection -> Identity -> ... */}
-          {/*    Tablet:  Character Studio (Showcase | Collection) -> ...  */}
+          {/*    Mobile (urutan disengaja): Identitas -> Level/XP ->       */}
+          {/*    Sosial -> Avatar Utama -> Koleksi -> Performa Belajar      */}
           {/* ============================================================ */}
-          <div className="grid grid-cols-1 lg:grid-cols-[410px_1fr] xl:grid-cols-[450px_1fr] gap-7 lg:gap-9 items-start">
+          <div className="flex flex-col lg:grid lg:grid-cols-[410px_1fr] xl:grid-cols-[450px_1fr] gap-7 lg:gap-9 items-start">
 
-            {/* ── LEFT COLUMN (Desktop) / FIRST (Mobile & Tablet): Character Experience Studio ── */}
-            <div className="lg:sticky lg:top-6 min-w-0">
+            {/* ── LEFT COLUMN (Desktop) / KE-4 & KE-5 (Mobile): Character Experience Studio ── */}
+            <div className="order-2 lg:order-1 lg:col-start-1 lg:row-start-1 lg:row-span-2 lg:sticky lg:top-6 min-w-0 w-full">
               <motion.section
                 variants={itemVariants}
                 aria-label="Karakter dan Koleksi Avatar"
@@ -658,32 +830,28 @@ export default function Profile() {
                     <div className="w-56 h-56 sm:w-64 sm:h-64 lg:w-72 lg:h-72 rounded-full bg-white/50 blur-2xl" />
                   </div>
 
-                  {/* Top minimal studio HUD: active character tag + Ganti Avatar */}
+                  {/* Top minimal studio HUD: active character tag.
+                      Ganti karakter hanya lewat Koleksi Avatar. */}
                   <div className="relative z-20 flex items-center justify-between gap-2">
                     <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/85 border border-white text-primary-subtle-fg shadow-xs min-w-0">
                       <span className="w-2 h-2 rounded-full bg-primary shrink-0" />
                       <span className="text-[11px] font-extrabold tracking-wide uppercase truncate max-w-[140px]">
-                        {selectedAvatar?.name || 'Avatar 1'}
+                        {equippedAvatar?.name || 'PENGU'}
                       </span>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => setIsEditProfileOpen(true)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white/95 hover:bg-white text-primary font-bold text-xs rounded-full shadow-sm hover:shadow-md transition-all active:scale-95 shrink-0 whitespace-nowrap"
-                    >
-                      <SquarePen size={14} />
-                      <span>Ganti Avatar</span>
-                    </button>
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/85 border border-white text-fg-secondary shadow-xs text-[11px] font-extrabold tracking-wide uppercase shrink-0">
+                      Dipakai
+                    </span>
                   </div>
 
                   {/* Hero Character Stage */}
                   <div className="relative z-10 flex-1 flex flex-col items-center justify-center py-2 sm:py-3 min-h-0">
                     <AnimatePresence mode="wait">
                       <motion.img
-                        key={selectedAvatar?.id || 'default-avatar'}
+                        key={equippedAvatar?.id || 'default-avatar'}
                         src={activeShowcaseUrl}
-                        alt={selectedAvatar?.name || 'Avatar'}
+                        alt={equippedAvatar?.name || 'PENGU'}
                         onError={(e) => {
                           e.currentTarget.onerror = null;
                           e.currentTarget.src = avatarPdh;
@@ -713,8 +881,8 @@ export default function Profile() {
                         <Star size={15} className="text-warning shrink-0" />
                         <span>Koleksi Avatar</span>
                       </h3>
-                      <p className="text-[11px] text-fg-muted mt-0.5 truncate">
-                        Ketuk karakter untuk mengganti tampilan.
+                      <p className="text-[11px] text-fg-muted mt-0.5">
+                        Ketuk untuk memilih, lalu tekan Pakai.
                       </p>
                     </div>
 
@@ -749,30 +917,34 @@ export default function Profile() {
                   >
                     {availableCharacters.map((char) => {
                       const isUnlocked = char.is_free || profile?.unlocked_avatars?.includes(char.id);
-                      const isActive = selectedAvatar?.id === char.id;
+                      const isEquipped = equippedAvatar?.id === char.id;
+                      const isSelected = selectedAvatar?.id === char.id && !isEquipped;
                       return (
                         <button
                           type="button"
                           key={char.id}
                           onClick={(e) => {
                             if (isUnlocked) {
+                              // Pilih saja — tampilan utama baru berubah setelah Pakai.
                               setSelectedAvatar(char);
                               e.currentTarget.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
                             } else {
                               showToast('Kostum ini terkunci! Beli di Toko.', 'error');
                             }
                           }}
-                          aria-pressed={isActive}
+                          aria-pressed={isEquipped || isSelected}
                           className={`snap-start flex-shrink-0 w-[88px] sm:w-[96px] md:w-full lg:w-[92px] rounded-2xl overflow-hidden cursor-pointer transition-all duration-200 relative flex flex-col text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary
-                            ${isActive
+                            ${isEquipped
                               ? 'border-2 border-primary bg-primary-subtle shadow-[0_6px_16px_rgba(99,102,241,0.18)] ring-2 ring-primary/15'
-                              : isUnlocked
-                                ? 'border border-border bg-surface hover:border-primary/45 hover:-translate-y-0.5 active:scale-95'
-                                : 'border border-border/70 bg-surface/60 opacity-65 grayscale hover:grayscale-0 hover:opacity-90 active:scale-95'
+                              : isSelected
+                                ? 'border-2 border-primary/70 bg-primary-subtle/60 shadow-sm'
+                                : isUnlocked
+                                  ? 'border border-border bg-surface hover:border-primary/45 hover:-translate-y-0.5 active:scale-95'
+                                  : 'border border-border/70 bg-surface/60 opacity-65 grayscale hover:grayscale-0 hover:opacity-90 active:scale-95'
                             }
                           `}
                         >
-                          <div className={`aspect-square w-full relative p-2 flex items-center justify-center flex-shrink-0 ${isActive ? 'bg-primary-subtle/70' : 'bg-surface-subtle/80'}`}>
+                          <div className={`aspect-square w-full relative p-2 flex items-center justify-center flex-shrink-0 ${isEquipped ? 'bg-primary-subtle/70' : 'bg-surface-subtle/80'}`}>
                             <img
                               src={char.image_url || avatarPdh}
                               alt={char.name}
@@ -789,19 +961,24 @@ export default function Profile() {
                                 </div>
                               </div>
                             )}
-                            {isActive && (
+                            {(isEquipped || isSelected) && (
                               <div className="absolute top-1.5 right-1.5 z-30 bg-primary text-primary-fg rounded-full p-0.5 shadow-sm">
                                 <CheckCircle2 size={12} />
                               </div>
                             )}
                           </div>
-                          <div className={`py-2 px-1.5 text-center flex-shrink-0 w-full ${isActive ? 'bg-primary text-primary-fg' : 'bg-surface text-fg border-t border-border/80'}`}>
+                          <div className={`py-2 px-1.5 text-center flex-shrink-0 w-full ${isEquipped ? 'bg-primary text-primary-fg' : isSelected ? 'bg-primary-subtle text-primary-subtle-fg' : 'bg-surface text-fg border-t border-border/80'}`}>
                             <span className="block font-bold text-[10px] uppercase tracking-wider truncate">
                               {char.name}
                             </span>
-                            {isActive && (
+                            {isEquipped && (
                               <span className="mt-1 inline-flex items-center justify-center bg-primary-fg text-primary font-extrabold text-[8px] px-2 py-0.5 rounded-full tracking-wider">
                                 AKTIF
+                              </span>
+                            )}
+                            {isSelected && (
+                              <span className="mt-1 inline-flex items-center justify-center bg-primary text-primary-fg font-extrabold text-[8px] px-2 py-0.5 rounded-full tracking-wider">
+                                DIPILIH
                               </span>
                             )}
                           </div>
@@ -809,12 +986,35 @@ export default function Profile() {
                       );
                     })}
                   </div>
+
+                  {/* Equip: hanya untuk karakter terpilih yang belum dipakai. */}
+                  {selectedAvatar && equippedAvatar?.id !== selectedAvatar.id &&
+                    (selectedAvatar.is_free || profile?.unlocked_avatars?.includes(selectedAvatar.id)) && (
+                    <div className="mt-3 flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleEquipAvatar()}
+                        disabled={avatarEquipBusy}
+                        className="flex-1 min-h-10 px-4 rounded-full bg-primary text-primary-fg text-xs font-bold hover:bg-primary-hover disabled:opacity-50 transition-colors active:scale-95"
+                      >
+                        {avatarEquipBusy ? 'Menyimpan…' : `Pakai ${selectedAvatar.name}`}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedAvatar(equippedAvatar)}
+                        disabled={avatarEquipBusy}
+                        className="min-h-10 px-4 rounded-full border border-border bg-surface text-fg-secondary text-xs font-bold hover:border-primary/40 disabled:opacity-50 transition-colors"
+                      >
+                        Batal
+                      </button>
+                    </div>
+                  )}
                 </div>
               </motion.section>
             </div>
 
-            {/* ── RIGHT COLUMN (Desktop) / BELOW STUDIO (Mobile & Tablet): Player Profile & Analytics ── */}
-            <div className="flex flex-col gap-6 lg:gap-7 min-w-0">
+            {/* ── RIGHT COLUMN (Desktop) / PERTAMA (Mobile): Player Identity, Level/XP & Social ── */}
+            <div className="order-1 lg:order-2 lg:col-start-2 lg:row-start-1 flex flex-col gap-6 lg:gap-7 min-w-0">
 
               {/* 1. Player Identity, Rank, Level/XP & Social — Editorial Hero on Warm Canvas */}
               <motion.section
@@ -827,7 +1027,7 @@ export default function Profile() {
                   <div className="min-w-0 space-y-2">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="inline-flex items-center px-3 py-1 bg-primary-subtle text-primary-subtle-fg rounded-full text-[10px] font-extrabold tracking-wider uppercase">
-                        TARGET: {SCHOOLS.find(s => s.id === (profile?.target_kedinasan || 'ipdn'))?.name || 'SEKOLAH KEDINASAN'}
+                        TARGET: {targetDisplayName(profile?.target_kedinasan)}
                       </span>
                       {isMasterTwk && (
                         <span className="text-[10px] bg-primary-subtle text-primary-subtle-fg px-2.5 py-1 rounded-full font-bold tracking-wider inline-flex items-center gap-1">
@@ -853,12 +1053,40 @@ export default function Profile() {
                       <p className="text-fg-muted font-bold text-xs mt-0.5">
                         @{profile ? profile.username.toLowerCase().replace(/\s/g, '') : 'pejuang_skd'}
                       </p>
+                      {/* Lencana yang disematkan (maks. 3, hanya yang terbuka). */}
+                      {pinnedBadges.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 mt-2.5" aria-label="Lencana yang disematkan">
+                          {pinnedBadges.map(id => {
+                            const badge = dynamicBadges.find(b => b.id === id);
+                            if (!badge || !badge.unlocked) return null;
+                            return (
+                              <span
+                                key={id}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-warning-subtle text-warning-fg border border-warning/25 text-[10px] font-extrabold tracking-wide uppercase"
+                                title={badge.desc}
+                              >
+                                <span className="flex [&>svg]:w-3 [&>svg]:h-3">{getBadgeIcon(badge.icon as string)}</span>
+                                {badge.name}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   </div>
 
-                  {/* Rank badge */}
-                  <div className="shrink-0 self-start">
+                  {/* Rank badge + Edit Profil */}
+                  <div className="shrink-0 self-start flex items-start gap-2">
                     <RankBadge score={profile?.score || 0} size="md" />
+                    <button
+                      type="button"
+                      onClick={openEditProfile}
+                      className="w-10 h-10 rounded-2xl border border-border bg-surface hover:bg-primary/10 hover:border-primary/30 text-fg flex items-center justify-center transition-colors shadow-xs active:scale-95 shrink-0"
+                      aria-label="Edit Profil"
+                      title="Edit Profil"
+                    >
+                      <SquarePen size={16} />
+                    </button>
                   </div>
                 </div>
 
@@ -884,11 +1112,12 @@ export default function Profile() {
                 <div className="flex flex-wrap items-center gap-4 sm:gap-6 pt-1">
                   <button
                     type="button"
-                    onClick={() => { setFollowModalTab('mengikuti'); setIsFollowModalOpen(true); }}
+                    onClick={() => openFollowModal('mengikuti')}
                     className="flex items-baseline gap-2 group cursor-pointer"
+                    disabled={!!followCountsError}
                   >
                     <span className="text-lg sm:text-xl font-black text-fg font-space tabular-nums group-hover:text-primary transition-colors">
-                      {followingCount}
+                      {followCountsError ? '—' : followingCount}
                     </span>
                     <span className="text-[11px] text-fg-muted font-bold uppercase tracking-wider group-hover:text-primary transition-colors">
                       Mengikuti
@@ -897,20 +1126,42 @@ export default function Profile() {
                   <div className="w-px h-5 bg-border" />
                   <button
                     type="button"
-                    onClick={() => { setFollowModalTab('pengikut'); setIsFollowModalOpen(true); }}
+                    onClick={() => openFollowModal('pengikut')}
                     className="flex items-baseline gap-2 group cursor-pointer"
+                    disabled={!!followCountsError}
                   >
                     <span className="text-lg sm:text-xl font-black text-fg font-space tabular-nums group-hover:text-primary transition-colors">
-                      {followersCount}
+                      {followCountsError ? '—' : followersCount}
                     </span>
                     <span className="text-[11px] text-fg-muted font-bold uppercase tracking-wider group-hover:text-primary transition-colors">
                       Pengikut
                     </span>
                   </button>
 
+                  {followCountsError && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!profile) return;
+                        setFollowCountsError(null);
+                        getFollowCounts(profile.id).then(({ followers, following, error }) => {
+                          if (error) {
+                            setFollowCountsError(error);
+                            return;
+                          }
+                          setFollowersCount(followers);
+                          setFollowingCount(following);
+                        });
+                      }}
+                      className="text-[11px] font-bold text-danger hover:underline"
+                    >
+                      Gagal memuat jumlah — coba lagi
+                    </button>
+                  )}
+
                   <button
                     type="button"
-                    onClick={() => setSearchFriendModal(true)}
+                    onClick={openSearchFriendModal}
                     className="ml-auto h-9 px-4 rounded-full bg-primary text-primary-fg flex items-center justify-center gap-2 hover:bg-primary-hover transition-all shrink-0 text-xs font-bold shadow-xs active:scale-95"
                     aria-label="Cari dan tambah teman"
                   >
@@ -947,6 +1198,10 @@ export default function Profile() {
                   </div>
                 ))}
               </motion.section>
+            </div>
+
+            {/* ── RIGHT COLUMN LANJUTAN (Desktop) / TERAKHIR (Mobile): Performa Belajar ── */}
+            <div className="order-3 lg:order-3 lg:col-start-2 lg:row-start-2 flex flex-col gap-6 lg:gap-7 min-w-0">
 
               {/* 3. Learning Performance — Tonal Band */}
               <motion.section
@@ -1121,7 +1376,7 @@ export default function Profile() {
                 </h3>
                 <button
                   type="button"
-                  onClick={() => setSearchFriendModal(true)}
+                  onClick={openSearchFriendModal}
                   className="text-[11px] text-primary font-bold hover:text-primary-hover tracking-wider uppercase"
                 >
                   Cari &gt;
@@ -1211,24 +1466,37 @@ export default function Profile() {
               className="bg-surface border border-border rounded-[var(--m3-shape-large)] w-full max-w-lg overflow-hidden shadow-2xl max-h-[90dvh] flex flex-col"
             >
               <div className="flex justify-between items-center p-4 border-b border-border">
-                <h3 className="font-bold text-lg">Edit Profil &amp; Karakter</h3>
-                <button onClick={() => setIsEditProfileOpen(false)} className="w-8 h-8 rounded-full flex items-center justify-center text-fg-muted hover:text-fg hover:bg-surface-subtle transition-colors" aria-label="Tutup modal">
+                <h3 className="font-bold text-lg">Edit Profil</h3>
+                <button onClick={() => { setSaveError(''); setIsEditProfileOpen(false); }} className="w-8 h-8 rounded-full flex items-center justify-center text-fg-muted hover:text-fg hover:bg-surface-subtle transition-colors" aria-label="Tutup modal">
                   <X size={20} />
                 </button>
               </div>
 
               <div className="p-5 sm:p-6 overflow-y-auto custom-scrollbar flex-1 space-y-6">
-                {/* Username Input */}
+                {/* Nickname */}
                 <div>
-                  <h4 className="text-sm font-bold text-fg-muted mb-3">NAMA PEJUANG CPNS</h4>
+                  <h4 className="text-sm font-bold text-fg-muted mb-3">NAMA PANGGILAN</h4>
+                  <input
+                    type="text"
+                    value={nicknameInput}
+                    onChange={(e) => setNicknameInput(e.target.value)}
+                    placeholder="Masukkan nama panggilan..."
+                    maxLength={15}
+                    className="w-full bg-surface border border-border rounded-[var(--m3-shape-medium)] p-3 text-sm font-bold outline-none focus:border-primary transition-colors text-fg"
+                  />
+                </div>
+                {/* Username */}
+                <div>
+                  <h4 className="text-sm font-bold text-fg-muted mb-3">USERNAME</h4>
                   <input
                     type="text"
                     value={usernameInput}
                     onChange={(e) => setUsernameInput(e.target.value)}
-                    placeholder="Masukkan nama..."
+                    placeholder="Masukkan username..."
                     maxLength={15}
                     className="w-full bg-surface border border-border rounded-[var(--m3-shape-medium)] p-3 text-sm font-bold outline-none focus:border-primary transition-colors text-fg"
                   />
+                  <p className="text-[11px] text-fg-muted mt-1.5">Huruf kecil, tanpa spasi, 3–15 karakter (huruf, angka, _).</p>
                 </div>
                 {/* Target Kedinasan */}
                 <div>
@@ -1245,52 +1513,12 @@ export default function Profile() {
                     </select>
                   </div>
                 </div>
-                {/* Avatar Selection */}
-                <div>
-                  <h4 className="text-sm font-bold text-fg-muted mb-3">PILIH AVATAR</h4>
-                  <div className="grid grid-cols-3 sm:grid-cols-5 gap-2.5 sm:gap-3">
-                    {availableCharacters.map(opt => {
-                      const isUnlocked = opt.is_free || profile?.unlocked_avatars?.includes(opt.id);
-                      return (
-                        <div
-                          key={opt.id}
-                          onClick={() => {
-                            if (isUnlocked) {
-                              setSelectedAvatar(opt);
-                            } else {
-                              showToast(`Avatar "${opt.name}" terkunci! Beli di Toko.`, 'error');
-                            }
-                          }}
-                          className={`cursor-pointer rounded-[var(--m3-shape-medium)] border-2 transition-all p-1.5 flex flex-col items-center gap-1 relative ${selectedAvatar?.id === opt.id
-                              ? 'border-primary bg-primary-subtle shadow-sm'
-                              : isUnlocked ? 'border-border hover:border-primary bg-surface-subtle' : 'border-border opacity-50'
-                            }`}
-                        >
-                          <div className="relative w-full aspect-square rounded-[var(--m3-shape-medium)] overflow-hidden bg-surface border border-border">
-                            <img
-                              src={opt.image_url || avatarPdh}
-                              alt={opt.name}
-                              onError={(e) => {
-                                e.currentTarget.onerror = null;
-                                e.currentTarget.src = avatarPdh;
-                              }}
-                              className="w-full h-full object-contain p-1"
-                            />
-                            {!isUnlocked && (
-                              <div className="absolute inset-0 bg-overlay backdrop-blur-sm flex items-center justify-center">
-                                <Lock size={16} className="text-fg" />
-                              </div>
-                            )}
-                          </div>
-                          <span className="text-[9px] font-bold text-center leading-tight">{opt.name}</span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
                 {/* Badge pinning */}
                 <div>
                   <h4 className="text-sm font-bold text-fg-muted mb-3">PIN LENCANA (MAKS. 3)</h4>
+                  {dynamicBadges.filter(b => b.unlocked).length === 0 ? (
+                    <p className="text-xs text-fg-muted">Belum ada lencana yang terbuka. Selesaikan kuis untuk membuka lencana pertama.</p>
+                  ) : (
                   <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
                     {dynamicBadges.filter(b => b.unlocked).map(badge => {
                       const isPinned = pinnedBadges.includes(badge.id);
@@ -1308,14 +1536,21 @@ export default function Profile() {
                       );
                     })}
                   </div>
+                  )}
                 </div>
+                {saveError && (
+                  <p role="alert" className="text-xs font-bold text-danger bg-danger/10 border border-danger/20 rounded-[var(--m3-shape-medium)] px-3 py-2.5">
+                    {saveError}
+                  </p>
+                )}
               </div>
               <div className="p-4 border-t border-border">
                 <button
                   onClick={handleSaveProfile}
-                  className="w-full bg-primary text-primary-fg font-bold py-3 rounded-[var(--m3-shape-medium)] hover:bg-primary-hover transition-colors shadow-sm"
+                  disabled={isSavingProfile}
+                  className="w-full bg-primary text-primary-fg font-bold py-3 rounded-[var(--m3-shape-medium)] hover:bg-primary-hover transition-colors shadow-sm disabled:opacity-50"
                 >
-                  Simpan Perubahan
+                  {isSavingProfile ? 'Menyimpan…' : 'Simpan Perubahan'}
                 </button>
               </div>
             </motion.div>
@@ -1341,20 +1576,20 @@ export default function Profile() {
                 </button>
               </div>
 
-              <div className="p-5">
+              <div className="p-5 overflow-y-auto custom-scrollbar">
                 <form onSubmit={handleSearchProfile} className="flex gap-2 mb-4">
                   <input
                     type="text"
-                    value={newFriendName}
-                    onChange={(e) => setNewFriendName(e.target.value)}
-                    placeholder="Masukkan username..."
-                    className="flex-1 bg-surface-subtle border border-border rounded-[var(--m3-shape-medium)] px-3 py-2 text-sm outline-none focus:border-primary/50 text-fg"
+                    value={friendSearchInput}
+                    onChange={(e) => setFriendSearchInput(e.target.value)}
+                    placeholder="Cari username atau nama..."
+                    className="flex-1 min-w-0 bg-surface-subtle border border-border rounded-[var(--m3-shape-medium)] px-3 py-2 text-sm outline-none focus:border-primary/50 text-fg"
                     disabled={isSearchingFriend}
                   />
                   <button
                     type="submit"
-                    disabled={isSearchingFriend || !newFriendName.trim()}
-                    className="bg-primary text-primary-fg px-4 rounded-[var(--m3-shape-medium)] font-bold hover:bg-primary-hover disabled:opacity-50 transition-colors"
+                    disabled={isSearchingFriend || !friendSearchInput.trim()}
+                    className="bg-primary text-primary-fg px-4 rounded-[var(--m3-shape-medium)] font-bold hover:bg-primary-hover disabled:opacity-50 transition-colors shrink-0"
                   >
                     Cari
                   </button>
@@ -1365,36 +1600,131 @@ export default function Profile() {
                     <div className="animate-spin w-8 h-8 border-4 border-primary/20 border-t-primary rounded-full mb-3" />
                     <p className="text-sm">Mencari pemain...</p>
                   </div>
-                ) : searchFriendError ? (
+                ) : searchError ? (
                   <div className="bg-danger/10 border border-danger/20 rounded-[var(--m3-shape-medium)] p-6 flex flex-col items-center text-center text-danger mt-2">
                     <UserPlus size={32} className="mb-2 opacity-50" />
-                    <p className="text-sm font-bold">Pemain tidak ditemukan</p>
-                    <p className="text-xs mt-1 opacity-70">Pastikan username yang dimasukkan benar.</p>
+                    <p className="text-sm font-bold">Pencarian gagal</p>
+                    <p className="text-xs mt-1 opacity-70">{searchError}</p>
+                    <button
+                      type="button"
+                      onClick={() => void runSearchProfile(friendSearchInput.trim().replace(/^@/, ''))}
+                      className="mt-3 px-4 py-2 rounded-full bg-danger text-white text-xs font-bold"
+                    >
+                      Coba lagi
+                    </button>
                   </div>
-                ) : searchFriendResult && (
-                  <div
-                    onClick={() => {
-                      setSelectedPlayerId(searchFriendResult.id);
-                      setSearchFriendModal(false);
-                    }}
-                    className="bg-surface-subtle border border-border rounded-[var(--m3-shape-medium)] p-4 flex items-center justify-between cursor-pointer hover:bg-surface transition-colors group"
-                  >
-                    <div className="flex items-center gap-4">
-                      <img
-                        src={searchFriendResult.selected_avatar ? resolvePlayerAvatar(searchFriendResult.selected_avatar, availableCharacters, searchFriendResult.username) : dicebearUrl(searchFriendResult.username)}
-                        alt={searchFriendResult.username}
-                        className="w-14 h-14 rounded-full bg-surface object-cover border border-border"
-                      />
-                      <div>
-                        <h4 className="font-bold text-fg group-hover:text-primary transition-colors">@{searchFriendResult.username}</h4>
-                        <div className="text-xs font-bold text-premium">
-                          Skor: {searchFriendResult.score}
-                        </div>
+                ) : searchResults !== null ? (
+                  <div className="space-y-3">
+                    {searchResults.length === 0 ? (
+                      <div className="bg-surface-subtle border border-border rounded-[var(--m3-shape-medium)] p-6 flex flex-col items-center text-center text-fg-muted">
+                        <UserPlus size={32} className="mb-2 opacity-50" />
+                        <p className="text-sm font-bold">Pemain tidak ditemukan</p>
+                        <p className="text-xs mt-1 opacity-70">Coba username atau nama panggilan lain.</p>
                       </div>
-                    </div>
-                    <div className="bg-surface p-2 rounded-full group-hover:bg-primary group-hover:text-primary-fg transition-all border border-border">
-                      <UserPlus size={16} />
-                    </div>
+                    ) : (
+                      searchResults.map((result) => {
+                        const isFollowingUser = followingIds.has(result.id);
+                        const busy = followActionId === result.id;
+                        return (
+                          <div
+                            key={result.id}
+                            className="bg-surface-subtle border border-border rounded-[var(--m3-shape-medium)] p-3 flex items-center gap-3"
+                          >
+                            <div
+                              className="flex items-center gap-3 min-w-0 flex-1 cursor-pointer"
+                              onClick={() => {
+                                setSelectedPlayerId(result.id);
+                                setSearchFriendModal(false);
+                              }}
+                            >
+                              <img
+                                src={result.selected_avatar ? resolvePlayerAvatar(result.selected_avatar, availableCharacters, result.username) : dicebearUrl(result.username)}
+                                alt={result.username}
+                                className="w-11 h-11 rounded-full bg-surface object-cover border border-border shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <h4 className="font-bold text-sm text-fg truncate">{result.nickname || result.username}</h4>
+                                <p className="text-xs text-fg-muted truncate">@{result.username}{result.target_kedinasan ? ` · ${targetDisplayName(result.target_kedinasan)}` : ''}</p>
+                                <p className="text-[11px] font-bold text-premium">Skor: {result.score}</p>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleToggleFollow(result.id, result.nickname || result.username)}
+                              className={`shrink-0 px-3 py-1.5 rounded-full text-[11px] font-bold transition-colors disabled:opacity-50 ${isFollowingUser ? 'bg-surface border border-border text-fg-secondary' : 'bg-primary text-primary-fg hover:bg-primary-hover'}`}
+                            >
+                              {busy ? '…' : isFollowingUser ? 'Mengikuti' : 'Ikuti'}
+                            </button>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                ) : (
+                  <div>
+                    <h4 className="text-xs font-extrabold uppercase tracking-wider text-fg-muted mb-3">Rekomendasi untukmu</h4>
+                    {isRecLoading ? (
+                      <div className="flex flex-col items-center justify-center py-8 text-fg-muted">
+                        <div className="animate-spin w-8 h-8 border-4 border-primary/20 border-t-primary rounded-full mb-3" />
+                        <p className="text-sm">Memuat rekomendasi...</p>
+                      </div>
+                    ) : recError ? (
+                      <div className="bg-danger/10 border border-danger/20 rounded-[var(--m3-shape-medium)] p-6 flex flex-col items-center text-center text-danger">
+                        <UserPlus size={32} className="mb-2 opacity-50" />
+                        <p className="text-sm font-bold">Rekomendasi gagal dimuat</p>
+                        <p className="text-xs mt-1 opacity-70">{recError}</p>
+                        <button
+                          type="button"
+                          onClick={() => void loadRecommendations()}
+                          className="mt-3 px-4 py-2 rounded-full bg-danger text-white text-xs font-bold"
+                        >
+                          Coba lagi
+                        </button>
+                      </div>
+                    ) : recommendations.length === 0 ? (
+                      <p className="text-sm text-fg-muted text-center py-6">Belum ada rekomendasi pemain lain.</p>
+                    ) : (
+                      <div className="space-y-3">
+                        {recommendations.map((result) => {
+                          const isFollowingUser = followingIds.has(result.id);
+                          const busy = followActionId === result.id;
+                          return (
+                            <div
+                              key={result.id}
+                              className="bg-surface-subtle border border-border rounded-[var(--m3-shape-medium)] p-3 flex items-center gap-3"
+                            >
+                              <div
+                                className="flex items-center gap-3 min-w-0 flex-1 cursor-pointer"
+                                onClick={() => {
+                                  setSelectedPlayerId(result.id);
+                                  setSearchFriendModal(false);
+                                }}
+                              >
+                                <img
+                                  src={result.selected_avatar ? resolvePlayerAvatar(result.selected_avatar, availableCharacters, result.username) : dicebearUrl(result.username)}
+                                  alt={result.username}
+                                  className="w-11 h-11 rounded-full bg-surface object-cover border border-border shrink-0"
+                                />
+                                <div className="min-w-0">
+                                  <h4 className="font-bold text-sm text-fg truncate">{result.nickname || result.username}</h4>
+                                  <p className="text-xs text-fg-muted truncate">@{result.username}{result.target_kedinasan ? ` · ${targetDisplayName(result.target_kedinasan)}` : ''}</p>
+                                  <p className="text-[11px] font-bold text-premium">Skor: {result.score}</p>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleToggleFollow(result.id, result.nickname || result.username)}
+                                className={`shrink-0 px-3 py-1.5 rounded-full text-[11px] font-bold transition-colors disabled:opacity-50 ${isFollowingUser ? 'bg-surface border border-border text-fg-secondary' : 'bg-primary text-primary-fg hover:bg-primary-hover'}`}
+                              >
+                                {busy ? '…' : isFollowingUser ? 'Mengikuti' : 'Ikuti'}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1424,13 +1754,13 @@ export default function Profile() {
               <div className="flex border-b border-border">
                 <button
                   className={`flex-1 py-3 text-sm font-bold transition-colors ${followModalTab === 'mengikuti' ? 'text-primary border-b-2 border-primary' : 'text-fg-muted hover:text-fg'}`}
-                  onClick={() => setFollowModalTab('mengikuti')}
+                  onClick={() => switchFollowTab('mengikuti')}
                 >
                   Mengikuti
                 </button>
                 <button
                   className={`flex-1 py-3 text-sm font-bold transition-colors ${followModalTab === 'pengikut' ? 'text-primary border-b-2 border-primary' : 'text-fg-muted hover:text-fg'}`}
-                  onClick={() => setFollowModalTab('pengikut')}
+                  onClick={() => switchFollowTab('pengikut')}
                 >
                   Pengikut
                 </button>
@@ -1441,68 +1771,63 @@ export default function Profile() {
                   <div className="flex justify-center items-center h-40">
                     <div className="animate-spin w-8 h-8 border-4 border-primary/20 border-t-primary rounded-full" />
                   </div>
+                ) : followListError ? (
+                  <div className="flex flex-col items-center justify-center h-40 text-center text-danger">
+                    <UserPlus size={32} className="mb-2 opacity-50" />
+                    <p className="text-sm font-bold">Daftar gagal dimuat</p>
+                    <p className="text-xs mt-1 opacity-70">{followListError}</p>
+                    <button
+                      type="button"
+                      onClick={() => void reloadFollowList()}
+                      className="mt-3 px-4 py-2 rounded-full bg-danger text-white text-xs font-bold"
+                    >
+                      Coba lagi
+                    </button>
+                  </div>
                 ) : (
-                  <>
-                    {followModalTab === 'mengikuti' && (
-                      followingList.length === 0 ? (
+                  (() => {
+                    const list = followModalTab === 'mengikuti' ? followingList : followersList;
+                    if (list.length === 0) {
+                      return (
                         <div className="flex flex-col items-center justify-center h-40 text-center text-fg-muted">
                           <UserPlus size={32} className="mb-2 opacity-50" />
-                          <p className="text-sm">Tidak ada yang diikuti.</p>
+                          <p className="text-sm">{followModalTab === 'mengikuti' ? 'Tidak ada yang diikuti.' : 'Tidak ada pengikut.'}</p>
                         </div>
-                      ) : (
-                        <div className="space-y-3">
-                          {followingList.map(item => {
-                            const p = item.profiles;
-                            if (!p) return null;
-                            return (
-                              <div key={item.id} onClick={() => setSelectedPlayerId(p.id)} className="flex items-center gap-3 bg-surface-subtle p-3 rounded-[var(--m3-shape-medium)] border border-border cursor-pointer hover:bg-surface transition-colors group">
+                      );
+                    }
+                    return (
+                      <div className="space-y-3">
+                        {list.map((p) => {
+                          const isFollowingUser = followingIds.has(p.id);
+                          const busy = followActionId === p.id;
+                          return (
+                            <div key={p.id} className="flex items-center gap-3 bg-surface-subtle p-3 rounded-[var(--m3-shape-medium)] border border-border">
+                              <div onClick={() => setSelectedPlayerId(p.id)} className="flex items-center gap-3 min-w-0 flex-1 cursor-pointer group">
                                 <img
                                   src={p.selected_avatar ? resolvePlayerAvatar(p.selected_avatar, availableCharacters, p.username) : dicebearUrl(p.username)}
                                   alt={p.username}
-                                  className="w-10 h-10 rounded-full bg-surface object-cover"
+                                  className="w-10 h-10 rounded-full bg-surface object-cover shrink-0"
                                 />
-                                <div className="min-w-0 flex-1">
-                                  <h4 className="font-bold text-sm text-fg group-hover:text-primary transition-colors">@{p.username}</h4>
+                                <div className="min-w-0">
+                                  <h4 className="font-bold text-sm text-fg group-hover:text-primary transition-colors truncate">{p.nickname || p.username}</h4>
+                                  <p className="text-xs text-fg-muted truncate">@{p.username}{p.target_kedinasan ? ` · ${targetDisplayName(p.target_kedinasan)}` : ''}</p>
                                   <p className="text-[10px] text-premium font-bold">Skor: {p.score}</p>
-                                  <button type="button" onClick={(e) => { e.stopPropagation(); void handleFollowBack(p.id); }} className="mt-1 text-[10px] font-bold text-primary border border-primary/20 bg-primary/10 hover:bg-primary hover:text-primary-fg rounded-[var(--m3-shape-medium)] px-2 py-1">Ikuti balik</button>
                                 </div>
                               </div>
-                            );
-                          })}
-                        </div>
-                      )
-                    )}
-
-                    {followModalTab === 'pengikut' && (
-                      followersList.length === 0 ? (
-                        <div className="flex flex-col items-center justify-center h-40 text-center text-fg-muted">
-                          <UserPlus size={32} className="mb-2 opacity-50" />
-                          <p className="text-sm">Tidak ada pengikut.</p>
-                        </div>
-                      ) : (
-                        <div className="space-y-3">
-                          {followersList.map(item => {
-                            const p = item.profiles;
-                            if (!p) return null;
-                            return (
-                              <div key={item.id} onClick={() => setSelectedPlayerId(p.id)} className="flex items-center gap-3 bg-surface-subtle p-3 rounded-[var(--m3-shape-medium)] border border-border cursor-pointer hover:bg-surface transition-colors group">
-                                <img
-                                  src={p.selected_avatar ? resolvePlayerAvatar(p.selected_avatar, availableCharacters, p.username) : dicebearUrl(p.username)}
-                                  alt={p.username}
-                                  className="w-10 h-10 rounded-full bg-surface object-cover"
-                                />
-                                <div className="min-w-0 flex-1">
-                                  <h4 className="font-bold text-sm text-fg group-hover:text-primary transition-colors">@{p.username}</h4>
-                                  <p className="text-[10px] text-premium font-bold">Skor: {p.score}</p>
-                                  <button type="button" onClick={(e) => { e.stopPropagation(); void handleFollowBack(p.id); }} className="mt-1 text-[10px] font-bold text-primary border border-primary/20 bg-primary/10 hover:bg-primary hover:text-primary-fg rounded-[var(--m3-shape-medium)] px-2 py-1">Ikuti balik</button>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )
-                    )}
-                  </>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleToggleFollow(p.id, p.nickname || p.username)}
+                                className={`shrink-0 px-3 py-1.5 rounded-full text-[11px] font-bold transition-colors disabled:opacity-50 ${isFollowingUser ? 'bg-surface border border-border text-fg-secondary' : 'bg-primary text-primary-fg hover:bg-primary-hover'}`}
+                              >
+                                {busy ? '…' : isFollowingUser ? 'Mengikuti' : 'Ikuti'}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()
                 )}
               </div>
             </motion.div>

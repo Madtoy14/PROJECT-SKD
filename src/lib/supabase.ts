@@ -56,6 +56,7 @@ export interface UserProfile {
   last_spin_date?: string;
   last_claim_date?: string;
   badges?: number[];
+  pinned_badges?: number[];      // lencana pencapaian yang disematkan (maks. 3), ID sesuai ALL_BADGES_DATA di Profile
   total_quizzes_completed?: number;
   total_correct_answers?: number;
   total_pvp_wins?: number;
@@ -87,6 +88,7 @@ const normalizeProfile = (data: any): UserProfile | null => {
   data.inventory = parseSafely(data.inventory);
   data.catatan_salah = parseSafely(data.catatan_salah);
   data.friends = parseSafely(data.friends);
+  data.pinned_badges = parseSafely(data.pinned_badges);
   if (typeof data.purchased_packages === 'string') {
     data.purchased_packages = parseSafely(data.purchased_packages);
   }

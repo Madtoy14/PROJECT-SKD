@@ -5,6 +5,7 @@
  */
 
 import { supabase } from './supabase';
+import { getAvatarUrl } from './avatar';
 
 /**
  * Call server-side energy validation function
@@ -276,20 +277,140 @@ export async function unfollowUser(userId: string, friendId: string): Promise<bo
   }
 }
 
-/** Count pengikut / mengikuti (status accepted) */
-export async function getFollowCounts(userId: string): Promise<{ followers: number; following: number }> {
-  if (!supabase || !userId) return { followers: 0, following: 0 };
+/** Count pengikut / mengikuti (status accepted).
+ * `error` is non-null when a count query failed — callers must NOT render
+ * a failed count as a real 0. */
+export async function getFollowCounts(userId: string): Promise<{ followers: number; following: number; error: string | null }> {
+  if (!supabase || !userId) return { followers: 0, following: 0, error: 'Supabase tidak terhubung' };
   try {
     const [followersRes, followingRes] = await Promise.all([
       supabase.from('friends').select('id', { count: 'exact', head: true }).eq('friend_id', userId).eq('status', 'accepted'),
       supabase.from('friends').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('status', 'accepted'),
     ]);
+    const firstError = followersRes.error || followingRes.error;
+    if (firstError) {
+      console.error('Failed to fetch follow counts:', firstError);
+      return { followers: 0, following: 0, error: firstError.message || 'Gagal memuat jumlah pengikut.' };
+    }
     return {
       followers: followersRes.count || 0,
       following: followingRes.count || 0,
+      error: null,
     };
-  } catch {
-    return { followers: 0, following: 0 };
+  } catch (err) {
+    console.error('Failed to fetch follow counts:', err);
+    return { followers: 0, following: 0, error: 'Gagal memuat jumlah pengikut.' };
+  }
+}
+
+export interface FollowListItem {
+  id: string;
+  username: string;
+  nickname?: string;
+  target_kedinasan?: string;
+  score: number;
+  selected_avatar?: string;
+}
+
+/** Daftar pengikut / yang diikuti beserta profilnya, dengan error eksplisit. */
+export async function getFollowList(
+  userId: string,
+  tab: 'pengikut' | 'mengikuti'
+): Promise<{ items: FollowListItem[]; error: string | null }> {
+  if (!supabase || !userId) return { items: [], error: 'Supabase tidak terhubung' };
+  try {
+    const { data, error } = tab === 'pengikut'
+      ? await supabase.from('friends')
+        .select('id, user_id, profiles!friends_user_id_fkey(id, username, nickname, target_kedinasan, selected_avatar, score)')
+        .eq('friend_id', userId)
+        .eq('status', 'accepted')
+      : await supabase.from('friends')
+        .select('id, friend_id, profiles!friends_friend_id_fkey(id, username, nickname, target_kedinasan, selected_avatar, score)')
+        .eq('user_id', userId)
+        .eq('status', 'accepted');
+    if (error) {
+      console.error('Failed to fetch follow list:', error);
+      return { items: [], error: error.message || 'Gagal memuat daftar.' };
+    }
+    const items = (data || []).map((row: any) => {
+      const p = row.profiles;
+      if (!p) return null;
+      return {
+        id: p.id,
+        username: p.username,
+        nickname: p.nickname,
+        target_kedinasan: p.target_kedinasan,
+        score: p.score || 0,
+        selected_avatar: p.selected_avatar,
+      } as FollowListItem;
+    }).filter(Boolean) as FollowListItem[];
+    return { items, error: null };
+  } catch (err) {
+    console.error('Failed to fetch follow list:', err);
+    return { items: [], error: 'Gagal memuat daftar.' };
+  }
+}
+
+export interface ProfileSearchResult {
+  id: string;
+  username: string;
+  nickname?: string;
+  target_kedinasan?: string;
+  score: number;
+  selected_avatar?: string;
+}
+
+const PROFILE_PREVIEW_COLUMNS = 'id, username, nickname, target_kedinasan, score, selected_avatar';
+
+/** Cari pemain berdasarkan username ATAU nickname. Mengecualikan user saat ini. */
+export async function searchProfiles(
+  query: string,
+  currentUserId: string
+): Promise<{ results: ProfileSearchResult[]; error: string | null }> {
+  if (!supabase || !currentUserId) return { results: [], error: 'Supabase tidak terhubung' };
+  const q = query.trim().replace(/^@/, '');
+  if (!q) return { results: [], error: null };
+  try {
+    const pattern = `%${q.replace(/[%_]/g, '')}%`;
+    const { data, error } = await supabase
+      .from('profiles')
+      .select(PROFILE_PREVIEW_COLUMNS)
+      .or(`username.ilike.${pattern},nickname.ilike.${pattern}`)
+      .neq('id', currentUserId)
+      .order('score', { ascending: false })
+      .limit(10);
+    if (error) {
+      console.error('Failed to search profiles:', error);
+      return { results: [], error: error.message || 'Gagal mencari pemain.' };
+    }
+    return { results: (data || []) as ProfileSearchResult[], error: null };
+  } catch (err) {
+    console.error('Failed to search profiles:', err);
+    return { results: [], error: 'Gagal mencari pemain.' };
+  }
+}
+
+/** Rekomendasi teman dari database: pemain dengan skor tertinggi, bukan diri sendiri. */
+export async function getRecommendedProfiles(
+  currentUserId: string,
+  limit = 8
+): Promise<{ results: ProfileSearchResult[]; error: string | null }> {
+  if (!supabase || !currentUserId) return { results: [], error: 'Supabase tidak terhubung' };
+  try {
+    const { data, error } = await supabase
+      .from('profiles')
+      .select(PROFILE_PREVIEW_COLUMNS)
+      .neq('id', currentUserId)
+      .order('score', { ascending: false })
+      .limit(limit);
+    if (error) {
+      console.error('Failed to fetch recommendations:', error);
+      return { results: [], error: error.message || 'Gagal memuat rekomendasi.' };
+    }
+    return { results: (data || []) as ProfileSearchResult[], error: null };
+  } catch (err) {
+    console.error('Failed to fetch recommendations:', err);
+    return { results: [], error: 'Gagal memuat rekomendasi.' };
   }
 }
 
@@ -316,6 +437,7 @@ export async function getMutualRivals(userId: string): Promise<Array<{
   username: string;
   online: boolean;
   avatar: string;
+  selected_avatar?: string;
   score: number;
   level: number;
   streak: number;
@@ -354,7 +476,10 @@ export async function getMutualRivals(userId: string): Promise<Array<{
         name: p.nickname || p.username,
         username: `@${String(p.username || '').toLowerCase()}`,
         online: (now - last) / (1000 * 60) <= 15,
-        avatar: `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(p.username || p.id)}`,
+        // Avatar resmi dari Storage (bukan DiceBear): selesaikan dari
+        // selected_avatar; getAvatarUrl jatuh kembali ke PENGU (1.png).
+        avatar: getAvatarUrl(p.selected_avatar),
+        selected_avatar: p.selected_avatar,
         score: p.score || 0,
         level: p.level || 1,
         streak: p.streak || 0,

@@ -22,8 +22,39 @@ export const CHARACTER_ID_MAP: Record<string, number> = {
 };
 
 /**
- * Returns the public URL for an avatar image (1.png - 10.png) in the 'avatars' storage bucket.
+ * Official SKDQuest character display names, keyed by Supabase Storage
+ * number (avatars/1.png … avatars/10.png). Filenames stay numeric; these
+ * names are display metadata only and must never replace avatar IDs.
  */
+export const CHARACTER_NAMES: Record<number, string> = {
+  1: 'PENGU',
+  2: 'KIKO',
+  3: 'NEXO',
+  4: 'TOMO',
+  5: 'WORI',
+  6: 'OTTO',
+  7: 'ELLI',
+  8: 'RUKI',
+  9: 'COCO',
+  10: 'LUNA',
+};
+
+export const getCharacterName = (num: number): string =>
+  CHARACTER_NAMES[num] ?? `Avatar ${num}`;
+
+/** Storage number (1-10) for a character id / name, or null if unknown. */
+export const getCharacterNumber = (idOrName?: string | null): number | null => {
+  if (!idOrName) return null;
+  const clean = String(idOrName).trim().toLowerCase();
+  const byName = Object.entries(CHARACTER_NAMES).find(
+    ([, name]) => name.toLowerCase() === clean
+  );
+  if (byName) return Number(byName[0]);
+  if (CHARACTER_ID_MAP[clean]) return CHARACTER_ID_MAP[clean];
+  const parsed = parseInt(clean.replace(/^avatar\s*/i, ''), 10);
+  if (!isNaN(parsed) && parsed >= 1 && parsed <= 10) return parsed;
+  return null;
+};
 export const getStorageAvatarUrl = (num: number | string): string => {
   if (!supabase) return '';
   return supabase.storage.from('avatars').getPublicUrl(`${num}.png`).data.publicUrl || '';
@@ -38,7 +69,7 @@ export const buildAvailableCharacters = (rawChars: Character[] = []): Character[
     const existingChar = rawChars[i];
     return {
       id: existingChar ? existingChar.id : String(num),
-      name: `Avatar ${num}`,
+      name: getCharacterName(num),
       gender: existingChar?.gender ?? (num <= 5 ? 'male' : 'female'),
       image_url: getStorageAvatarUrl(num),
       is_free: existingChar ? existingChar.is_free : num === 1,
@@ -48,8 +79,9 @@ export const buildAvailableCharacters = (rawChars: Character[] = []): Character[
 
 /**
  * Resolves an avatar URL consistently across Home/Dashboard, Profile, and Modals.
- * Matches by character ID (e.g. 'stis_male'), number (e.g. '4'), or name (e.g. 'Avatar 4').
- * Falls back to Avatar 1 (1.png) or the provided fallback URL.
+ * Matches by character ID (e.g. 'stis_male'), official name (e.g. 'TOMO'),
+ * number (e.g. '4'), or legacy name (e.g. 'Avatar 4').
+ * Falls back to PENGU (1.png) or the provided fallback URL.
  */
 export const getAvatarUrl = (
   avatarId?: string | null,
@@ -78,6 +110,12 @@ export const getAvatarUrl = (
     return getStorageAvatarUrl(CHARACTER_ID_MAP[clean]);
   }
 
+  // 2b. Official character name (e.g. 'tomo' -> 4) or legacy 'avatar 4'
+  const officialNum = getCharacterNumber(clean);
+  if (officialNum) {
+    return getStorageAvatarUrl(officialNum);
+  }
+
   // 3. Numeric string '1' to '10' or 'avatar 1' to 'avatar 10'
   const parsedNum = parseInt(clean.replace(/^avatar\s*/i, ''), 10);
   if (!isNaN(parsedNum) && parsedNum >= 1 && parsedNum <= 10) {
@@ -89,7 +127,7 @@ export const getAvatarUrl = (
     return chars[0].image_url;
   }
 
-  // 5. Default to Avatar 1
+  // 5. Default to PENGU (1.png)
   const defaultUrl = getStorageAvatarUrl(1);
   return defaultUrl || fallbackUrl || '';
 };
