@@ -16,6 +16,8 @@ interface RankBadgeProps {
   showSeason?: boolean;
   className?: string;
   clickable?: boolean; // show modal on click
+  /** 'glass': white/70 pill for use on the Profile gradient card. Default keeps the gradient pill. */
+  variant?: 'solid' | 'glass';
 }
 
 // ─── Shared Modal ────────────────────────────────────────────────────────────
@@ -180,6 +182,7 @@ export default function RankBadge({
   showSeason = false,
   className = '',
   clickable = true,
+  variant = 'solid',
 }: RankBadgeProps) {
   const rank = getRankForScore(score);
   const { progress, nextRank, pointsNeeded } = getRankProgress(score);
@@ -203,12 +206,16 @@ export default function RankBadge({
 
         <button
           onClick={clickable ? () => setModalOpen(true) : undefined}
-          className={`inline-flex items-center ${sizeMap.badge} rounded-full bg-gradient-to-r ${rank.color} shadow-none filter-none transition-all
+          aria-label={`Rank ${rank.name}, ketuk untuk melihat detail rank`}
+          className={variant === 'glass'
+            ? `inline-flex items-center min-h-11 px-3.5 gap-1.5 rounded-full bg-white/70 border border-white/70 text-[#1B1840] transition-all
+            ${clickable ? 'hover:bg-white/85 focus-visible:outline-none focus-visible:ring focus-visible:ring-ring active:scale-95 cursor-pointer' : 'cursor-default'}`
+            : `inline-flex items-center ${sizeMap.badge} rounded-full bg-gradient-to-r ${rank.color} shadow-none filter-none transition-all
             ${clickable ? 'hover:scale-105 hover:brightness-95 focus-visible:outline-none focus-visible:ring focus-visible:ring-ring active:scale-95 cursor-pointer' : 'cursor-default'}`}
         >
-          <span className={sizeMap.emoji}>{rank.emoji}</span>
-          <span className={`font-black ${sizeMap.name} text-fg filter-none`}>{rank.name}</span>
-          {clickable && <ChevronRight className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-fg/70 ml-0.5" />}
+          <span className={variant === 'glass' ? 'text-sm' : sizeMap.emoji}>{rank.emoji}</span>
+          <span className={`font-black ${variant === 'glass' ? 'text-xs' : sizeMap.name} ${variant === 'glass' ? 'text-[#1B1840]' : 'text-fg'} filter-none`}>{variant === 'glass' ? `Rank: ${rank.name}` : rank.name}</span>
+          {clickable && <ChevronRight className={variant === 'glass' ? 'w-3 h-3 text-[#4F4B78] ml-0.5' : 'w-2.5 h-2.5 sm:w-3 sm:h-3 text-fg/70 ml-0.5'} />}
         </button>
 
         {showProgress && (
