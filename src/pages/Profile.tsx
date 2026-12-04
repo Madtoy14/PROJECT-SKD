@@ -504,22 +504,35 @@ export default function Profile() {
     setFollowingIds(new Set(followingRes.items.map(i => i.id)));
   };
 
-  /** Muat ulang daftar pengikut/mengikuti untuk tab aktif, dengan state error. */
-  const reloadFollowList = async () => {
+  /** Muat ulang daftar pengikut/mengikuti untuk tab yang diminta, dengan state error. */
+  const reloadFollowList = async (tab: 'mengikuti' | 'pengikut' = followModalTab) => {
     if (!profile) return;
     setIsFollowListLoading(true);
     setFollowListError(null);
-    const { items, error } = await getFollowList(profile.id, followModalTab);
+    const { items, error } = await getFollowList(profile.id, tab);
     if (error) {
       setFollowListError(error);
-      if (followModalTab === 'pengikut') setFollowersList([]);
+      if (tab === 'pengikut') setFollowersList([]);
       else setFollowingList([]);
-    } else if (followModalTab === 'pengikut') {
+    } else if (tab === 'pengikut') {
       setFollowersList(items);
     } else {
       setFollowingList(items);
     }
     setIsFollowListLoading(false);
+  };
+
+  /** Buka modal daftar pengikut/mengikuti dan muat tab yang diminta. */
+  const openFollowModal = (tab: 'mengikuti' | 'pengikut') => {
+    setFollowModalTab(tab);
+    setIsFollowModalOpen(true);
+    void reloadFollowList(tab);
+  };
+
+  /** Ganti tab daftar pengikut/mengikuti dan muat ulang isinya. */
+  const switchFollowTab = (tab: 'mengikuti' | 'pengikut') => {
+    setFollowModalTab(tab);
+    void reloadFollowList(tab);
   };
 
   /** Ikuti / berhenti mengikuti dari daftar atau hasil pencarian. */
@@ -568,6 +581,15 @@ export default function Profile() {
     setIsRecLoading(false);
   };
 
+  /** Buka modal Cari Teman: reset pencarian lalu muat rekomendasi dari database. */
+  const openSearchFriendModal = () => {
+    setFriendSearchInput('');
+    setSearchResults(null);
+    setSearchError(null);
+    setSearchFriendModal(true);
+    void loadRecommendations();
+  };
+
   const runSearchProfile = async (searchVal: string) => {
     if (!searchVal || !profile || isSearchingFriend) return;
 
@@ -596,24 +618,6 @@ export default function Profile() {
     e.preventDefault();
     await runSearchProfile(friendSearchInput.trim().replace(/^@/, ''));
   };
-
-  useEffect(() => {
-    if (isFollowModalOpen && profile) {
-      void reloadFollowList();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isFollowModalOpen, followModalTab, profile]);
-
-  // Rekomendasi teman dimuat dari database setiap kali modal Cari Teman dibuka.
-  useEffect(() => {
-    if (searchFriendModal && profile) {
-      setFriendSearchInput('');
-      setSearchResults(null);
-      setSearchError(null);
-      void loadRecommendations();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchFriendModal, profile]);
 
   const togglePinBadge = (id: number) => {
     setPinnedBadges(prev => {
@@ -1108,7 +1112,7 @@ export default function Profile() {
                 <div className="flex flex-wrap items-center gap-4 sm:gap-6 pt-1">
                   <button
                     type="button"
-                    onClick={() => { setFollowModalTab('mengikuti'); setIsFollowModalOpen(true); }}
+                    onClick={() => openFollowModal('mengikuti')}
                     className="flex items-baseline gap-2 group cursor-pointer"
                     disabled={!!followCountsError}
                   >
@@ -1122,7 +1126,7 @@ export default function Profile() {
                   <div className="w-px h-5 bg-border" />
                   <button
                     type="button"
-                    onClick={() => { setFollowModalTab('pengikut'); setIsFollowModalOpen(true); }}
+                    onClick={() => openFollowModal('pengikut')}
                     className="flex items-baseline gap-2 group cursor-pointer"
                     disabled={!!followCountsError}
                   >
@@ -1157,7 +1161,7 @@ export default function Profile() {
 
                   <button
                     type="button"
-                    onClick={() => setSearchFriendModal(true)}
+                    onClick={openSearchFriendModal}
                     className="ml-auto h-9 px-4 rounded-full bg-primary text-primary-fg flex items-center justify-center gap-2 hover:bg-primary-hover transition-all shrink-0 text-xs font-bold shadow-xs active:scale-95"
                     aria-label="Cari dan tambah teman"
                   >
@@ -1372,7 +1376,7 @@ export default function Profile() {
                 </h3>
                 <button
                   type="button"
-                  onClick={() => setSearchFriendModal(true)}
+                  onClick={openSearchFriendModal}
                   className="text-[11px] text-primary font-bold hover:text-primary-hover tracking-wider uppercase"
                 >
                   Cari &gt;
@@ -1750,13 +1754,13 @@ export default function Profile() {
               <div className="flex border-b border-border">
                 <button
                   className={`flex-1 py-3 text-sm font-bold transition-colors ${followModalTab === 'mengikuti' ? 'text-primary border-b-2 border-primary' : 'text-fg-muted hover:text-fg'}`}
-                  onClick={() => setFollowModalTab('mengikuti')}
+                  onClick={() => switchFollowTab('mengikuti')}
                 >
                   Mengikuti
                 </button>
                 <button
                   className={`flex-1 py-3 text-sm font-bold transition-colors ${followModalTab === 'pengikut' ? 'text-primary border-b-2 border-primary' : 'text-fg-muted hover:text-fg'}`}
-                  onClick={() => setFollowModalTab('pengikut')}
+                  onClick={() => switchFollowTab('pengikut')}
                 >
                   Pengikut
                 </button>
