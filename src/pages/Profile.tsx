@@ -4,7 +4,7 @@ import { motion, AnimatePresence, type Variants } from 'framer-motion';
 import {
   Swords, Medal, Target, Zap, Trophy, X,
   UserPlus, CheckCircle2, SquarePen, Lock,
-  Bot, BarChart2, Flame, Coins, Star, Handshake, CheckCircle,
+  Bot, BarChart2, Settings, Flame, Coins, Star, Handshake, CheckCircle,
   ChevronLeft, ChevronRight
 } from 'lucide-react';
 import { useDuelMatchmaking } from '../context/DuelContext';
@@ -777,6 +777,25 @@ export default function Profile() {
       </AnimatePresence>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10 space-y-8 lg:space-y-10 pt-4 md:pt-7">
+        {/* Editorial Page Header */}
+        <div className="hidden lg:flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <span className="block text-[10px] font-bold uppercase tracking-[0.18em] text-primary/80 mb-0.5">
+              Karakter &amp; Statistik
+            </span>
+            <h1 className="text-xl sm:text-2xl font-black tracking-tight text-fg">Profil</h1>
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate('/settings')}
+            className="w-10 h-10 rounded-2xl border border-border bg-surface hover:bg-primary/10 hover:border-primary/30 text-fg flex items-center justify-center transition-colors shadow-xs active:scale-95"
+            aria-label="Pengaturan"
+            title="Pengaturan"
+          >
+            <Settings size={18} />
+          </button>
+        </div>
+
         <motion.div
           variants={containerVariants}
           initial="hidden"
@@ -793,7 +812,7 @@ export default function Profile() {
           <div className="flex flex-col lg:grid lg:grid-cols-[410px_1fr] xl:grid-cols-[450px_1fr] gap-5 lg:gap-9 items-start">
 
             {/* ── LEFT COLUMN (Desktop) / KE-4 & KE-5 (Mobile): Character Experience Studio ── */}
-            <div className="order-1 lg:order-1 lg:col-start-1 lg:row-start-1 lg:row-span-2 lg:sticky lg:top-6 min-w-0 w-full">
+            <div className="order-1 lg:order-1 lg:col-start-1 lg:row-start-1 lg:row-span-3 lg:sticky lg:top-6 min-w-0 w-full">
               <motion.section
                 variants={itemVariants}
                 aria-label="Karakter dan Koleksi Avatar"
@@ -801,10 +820,7 @@ export default function Profile() {
               >
                 {/* A. CHARACTER SHOWCASE — Primary Visual Focal Point */}
                 <div
-                  className="relative flex flex-col p-4 sm:p-5 lg:p-6 pb-6 min-h-[390px] lg:min-h-[470px] xl:min-h-[500px] overflow-hidden"
-                  style={{
-                    background: 'linear-gradient(180deg, #F1EDFF 0%, #E7E1FF 52%, #DCD3FE 100%)',
-                  }}
+                  className="relative flex flex-col p-4 sm:p-5 lg:p-6 pb-6 min-h-[390px] lg:min-h-[385px] xl:min-h-[420px] overflow-hidden bg-[linear-gradient(180deg,#F1EDFF_0%,#E7E1FF_52%,#DCD3FE_100%)] lg:bg-[radial-gradient(circle_at_50%_34%,#ffffff_0%,#ede9fe_48%,#ddd6fe_100%)]"
                 >
                   {/* Subtle studio light halo */}
                   <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
@@ -813,7 +829,7 @@ export default function Profile() {
 
                   {/* ── Info pemain: lapisan transparan di ujung ATAS card
                       (bukan card terpisah — satu kesatuan dengan card display). ── */}
-                  <div className="relative z-20 space-y-2.5">
+                  <div className="relative z-20 space-y-2.5 lg:hidden">
                     {/* Baris 1: nama + @username | edit */}
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
@@ -953,8 +969,23 @@ export default function Profile() {
                     )}
                   </div>
 
+                  {/* Top minimal studio HUD: active character tag.
+                      Ganti karakter hanya lewat Koleksi Avatar. */}
+                  <div className="relative z-20 hidden lg:flex items-center justify-between gap-2">
+                    <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/85 border border-white text-primary-subtle-fg shadow-xs min-w-0">
+                      <span className="w-2 h-2 rounded-full bg-primary shrink-0" />
+                      <span className="text-[11px] font-extrabold tracking-wide uppercase truncate max-w-[140px]">
+                        {equippedAvatar?.name || 'PENGU'}
+                      </span>
+                    </div>
+
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/85 border border-white text-fg-secondary shadow-xs text-[11px] font-extrabold tracking-wide uppercase shrink-0">
+                      Dipakai
+                    </span>
+                  </div>
+
                   {/* Hero Character Stage */}
-                  <div className="relative z-10 flex-1 flex flex-col items-center justify-end pt-2 min-h-0">
+                  <div className="relative z-10 flex-1 flex flex-col items-center justify-end lg:justify-center pt-2 lg:py-3 min-h-0">
                     <AnimatePresence mode="wait">
                       <motion.img
                         key={equippedAvatar?.id || 'default-avatar'}
@@ -968,7 +999,7 @@ export default function Profile() {
                         animate={{ opacity: 1, scale: 1, y: 0 }}
                         exit={{ opacity: 0, scale: 0.96 }}
                         transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }}
-                        className="h-[170px] w-auto lg:h-[260px] xl:h-[300px] lg:w-auto lg:max-w-[310px] xl:max-w-[340px] object-contain object-center mx-auto select-none relative z-10"
+                        className="h-[170px] w-auto lg:h-auto lg:w-[78%] lg:max-w-[310px] xl:max-w-[340px] lg:max-h-[325px] object-contain object-center mx-auto select-none relative z-10"
                         style={{ filter: 'drop-shadow(0 16px 26px rgba(79, 70, 229, 0.24))' }}
                       />
                     </AnimatePresence>
@@ -981,7 +1012,7 @@ export default function Profile() {
                   </div>
 
                   {/* Pill karakter aktif, kiri bawah gradasi */}
-                  <span className="absolute left-4 bottom-3 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/70 border border-white/70 text-[#1B1840] text-[11px] font-extrabold tracking-wide uppercase shadow-xs">
+                  <span className="absolute left-4 bottom-3 z-20 inline-flex lg:hidden items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/70 border border-white/70 text-[#1B1840] text-[11px] font-extrabold tracking-wide uppercase shadow-xs">
                     {equippedAvatar?.name || 'PENGU'} · Dipakai
                   </span>
                 </div>
@@ -1057,7 +1088,7 @@ export default function Profile() {
                             }
                           `}
                         >
-                          <div className={`h-14 w-full relative p-1.5 flex items-center justify-center flex-shrink-0 ${isEquipped ? 'bg-primary-subtle/70' : 'bg-surface-subtle/80'}`}>
+                          <div className={`h-14 lg:aspect-square lg:h-auto w-full relative p-1.5 flex items-center justify-center flex-shrink-0 ${isEquipped ? 'bg-primary-subtle/70' : 'bg-surface-subtle/80'}`}>
                             <img
                               src={char.image_url || avatarPdh}
                               alt={char.name}
@@ -1108,7 +1139,7 @@ export default function Profile() {
                         type="button"
                         onClick={() => void handleEquipAvatar()}
                         disabled={avatarEquipBusy}
-                        className="flex-1 min-h-11 px-4 rounded-full bg-primary text-primary-fg text-xs font-bold hover:bg-primary-hover disabled:opacity-50 transition-colors active:scale-95"
+                        className="flex-1 min-h-11 lg:min-h-10 px-4 rounded-full bg-primary text-primary-fg text-xs font-bold hover:bg-primary-hover disabled:opacity-50 transition-colors active:scale-95"
                       >
                         {avatarEquipBusy ? 'Menyimpan…' : `Pakai ${selectedAvatar.name}`}
                       </button>
@@ -1116,7 +1147,7 @@ export default function Profile() {
                         type="button"
                         onClick={() => setSelectedAvatar(equippedAvatar)}
                         disabled={avatarEquipBusy}
-                        className="min-h-11 px-4 rounded-full border border-border bg-surface text-fg-secondary text-xs font-bold hover:border-primary/40 disabled:opacity-50 transition-colors"
+                        className="min-h-11 lg:min-h-10 px-4 rounded-full border border-border bg-surface text-fg-secondary text-xs font-bold hover:border-primary/40 disabled:opacity-50 transition-colors"
                       >
                         Batal
                       </button>
@@ -1126,21 +1157,180 @@ export default function Profile() {
               </motion.section>
             </div>
 
+            {/* ── RIGHT COLUMN (Desktop) / PERTAMA (Mobile): Player Identity, Level/XP & Social ── */}
+            <div className="order-2 hidden lg:flex lg:order-2 lg:col-start-2 lg:row-start-1 flex-col gap-6 lg:gap-7 min-w-0">
+
+              {/* 1. Player Identity, Rank, Level/XP & Social — Editorial Hero on Warm Canvas */}
+              <motion.section
+                variants={itemVariants}
+                aria-label="Identitas dan Progres Pemain"
+                className="pb-6 border-b border-border/90 space-y-5"
+              >
+                {/* Target + Rank + Name */}
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                  <div className="min-w-0 space-y-2">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="inline-flex items-center px-3 py-1 bg-primary-subtle text-primary-subtle-fg rounded-full text-[10px] font-extrabold tracking-wider uppercase">
+                        TARGET: {targetDisplayName(profile?.target_kedinasan)}
+                      </span>
+                      {isMasterTwk && (
+                        <span className="text-[10px] bg-primary-subtle text-primary-subtle-fg px-2.5 py-1 rounded-full font-bold tracking-wider inline-flex items-center gap-1">
+                          <Star size={10} /> MASTER TWK
+                        </span>
+                      )}
+                      {isMasterTiu && (
+                        <span className="text-[10px] bg-info-subtle text-info-fg px-2.5 py-1 rounded-full font-bold tracking-wider inline-flex items-center gap-1">
+                          <Zap size={10} /> MASTER TIU
+                        </span>
+                      )}
+                      {isMasterTkp && (
+                        <span className="text-[10px] bg-tertiary-container text-on-tertiary-container px-2.5 py-1 rounded-full font-bold tracking-wider inline-flex items-center gap-1">
+                          <Flame size={10} /> MASTER TKP
+                        </span>
+                      )}
+                    </div>
+
+                    <div>
+                      <h2 className="text-2xl sm:text-3xl font-black text-fg uppercase tracking-tight leading-tight truncate">
+                        {profile ? (profile.nickname || profile.username) : 'PEJUANG SKD'}
+                      </h2>
+                      <p className="text-fg-muted font-bold text-xs mt-0.5">
+                        @{profile ? profile.username.toLowerCase().replace(/\s/g, '') : 'pejuang_skd'}
+                      </p>
+                      {/* Lencana yang disematkan (maks. 3, hanya yang terbuka). */}
+                      {pinnedBadges.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 mt-2.5" aria-label="Lencana yang disematkan">
+                          {pinnedBadges.map(id => {
+                            const badge = dynamicBadges.find(b => b.id === id);
+                            if (!badge || !badge.unlocked) return null;
+                            return (
+                              <span
+                                key={id}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-warning-subtle text-warning-fg border border-warning/25 text-[10px] font-extrabold tracking-wide uppercase"
+                                title={badge.desc}
+                              >
+                                <span className="flex [&>svg]:w-3 [&>svg]:h-3">{getBadgeIcon(badge.icon as string)}</span>
+                                {badge.name}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Rank badge + Edit Profil */}
+                  <div className="shrink-0 self-start flex items-start gap-2">
+                    <RankBadge score={profile?.score || 0} size="md" />
+                    <button
+                      type="button"
+                      onClick={openEditProfile}
+                      className="w-10 h-10 rounded-2xl border border-border bg-surface hover:bg-primary/10 hover:border-primary/30 text-fg flex items-center justify-center transition-colors shadow-xs active:scale-95 shrink-0"
+                      aria-label="Edit Profil"
+                      title="Edit Profil"
+                    >
+                      <SquarePen size={16} />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Level & XP Progress */}
+                <div className="space-y-2">
+                  <div className="flex justify-between items-center text-xs font-bold">
+                    <span className="inline-flex items-center gap-1.5 bg-primary-subtle text-primary-subtle-fg px-2.5 py-0.5 rounded-full text-[11px] font-extrabold tracking-wide">
+                      LEVEL {profile?.level || 1}
+                    </span>
+                    <span className="text-fg-secondary font-space text-xs tabular-nums">
+                      {currentXPProgress.toLocaleString()} / {levelXPRequired.toLocaleString()} XP
+                    </span>
+                  </div>
+                  <div className="h-2.5 w-full bg-surface border border-border rounded-full overflow-hidden shadow-inner">
+                    <div
+                      className="h-full bg-gradient-to-r from-primary to-secondary rounded-full transition-[width] duration-1000 ease-out"
+                      style={{ width: `${progressPercent}%` }}
+                    />
+                  </div>
+                </div>
+
+                {/* Social Counters + Cari Teman */}
+                <div className="flex flex-wrap items-center gap-4 sm:gap-6 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => openFollowModal('mengikuti')}
+                    className="flex items-baseline gap-2 group cursor-pointer"
+                    disabled={!!followCountsError}
+                  >
+                    <span className="text-lg sm:text-xl font-black text-fg font-space tabular-nums group-hover:text-primary transition-colors">
+                      {followCountsError ? '—' : followingCount}
+                    </span>
+                    <span className="text-[11px] text-fg-muted font-bold uppercase tracking-wider group-hover:text-primary transition-colors">
+                      Mengikuti
+                    </span>
+                  </button>
+                  <div className="w-px h-5 bg-border" />
+                  <button
+                    type="button"
+                    onClick={() => openFollowModal('pengikut')}
+                    className="flex items-baseline gap-2 group cursor-pointer"
+                    disabled={!!followCountsError}
+                  >
+                    <span className="text-lg sm:text-xl font-black text-fg font-space tabular-nums group-hover:text-primary transition-colors">
+                      {followCountsError ? '—' : followersCount}
+                    </span>
+                    <span className="text-[11px] text-fg-muted font-bold uppercase tracking-wider group-hover:text-primary transition-colors">
+                      Pengikut
+                    </span>
+                  </button>
+
+                  {followCountsError && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!profile) return;
+                        setFollowCountsError(null);
+                        getFollowCounts(profile.id).then(({ followers, following, error }) => {
+                          if (error) {
+                            setFollowCountsError(error);
+                            return;
+                          }
+                          setFollowersCount(followers);
+                          setFollowingCount(following);
+                        });
+                      }}
+                      className="text-[11px] font-bold text-danger hover:underline"
+                    >
+                      Gagal memuat jumlah — coba lagi
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={openSearchFriendModal}
+                    className="ml-auto h-9 px-4 rounded-full bg-primary text-primary-fg flex items-center justify-center gap-2 hover:bg-primary-hover transition-all shrink-0 text-xs font-bold shadow-xs active:scale-95"
+                    aria-label="Cari dan tambah teman"
+                  >
+                    <UserPlus size={14} />
+                    <span>Cari Teman</span>
+                  </button>
+                </div>
+              </motion.section>
+            </div>
+
             {/* ── Strip statistik horizontal (gantikan grid 2x2 di mobile).
                     Di desktop kembali jadi grid 4 kolom. ── */}
             <motion.section
               variants={itemVariants}
               aria-label="Statistik Pemain"
-              className="order-2 lg:order-2 lg:col-start-2 lg:row-start-1 w-full min-w-0"
+              className="order-2 lg:hidden w-full min-w-0"
             >
-              <div className="flex lg:grid lg:grid-cols-4 gap-3 overflow-x-auto lg:overflow-visible pb-1 lg:pb-0 -mx-4 pl-5 pr-0 lg:mx-0 lg:px-0 snap-x snap-mandatory lg:snap-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <div className="flex gap-3 overflow-x-auto pb-1 -mx-4 pl-5 pr-0 snap-x snap-mandatory [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {[
                   { label: 'Hari Streak', value: profile?.streak || 0, icon: <Flame size={12} />, iconClass: 'text-tertiary' },
                   { label: 'Energi', value: `${profile?.energy || 0} / 25`, icon: <Zap size={12} />, iconClass: 'text-warning' },
                   { label: 'Koin', value: (profile?.coins || 0).toLocaleString('id-ID'), icon: <Coins size={12} />, iconClass: 'text-coin-text' },
                   { label: 'Soal Selesai', value: quizzesDone, icon: <Star size={12} />, iconClass: 'text-info' },
                 ].map((stat, i) => (
-                  <div key={i} className="flex flex-col gap-0.5 p-3.5 bg-surface border border-border rounded-[18px] min-w-[112px] shrink-0 lg:min-w-0 snap-start shadow-[var(--skd-elevation-1)]">
+                  <div key={i} className="flex flex-col gap-0.5 p-3.5 bg-surface border border-border rounded-[18px] min-w-[112px] shrink-0 snap-start shadow-[var(--skd-elevation-1)]">
                     <div className="text-xl font-extrabold text-fg font-space leading-tight whitespace-nowrap tabular-nums">
                       {stat.value}
                     </div>
@@ -1155,8 +1345,36 @@ export default function Profile() {
               </div>
             </motion.section>
 
+            {/* 2. Four-Stat Telemetry Strip (Single unified hairline strip, no repetitive boxes) */}
+              <motion.section
+                variants={itemVariants}
+                aria-label="Statistik Pemain"
+                className="order-3 hidden lg:grid lg:col-start-2 lg:row-start-2 grid-cols-4 gap-px bg-border rounded-2xl overflow-hidden border border-border shadow-[var(--skd-elevation-1)]"
+              >
+                {[
+                  { label: 'Hari Streak', value: profile?.streak || 0, icon: <Flame size={17} />, accent: 'bg-tertiary-container text-on-tertiary-container' },
+                  { label: 'Energi', value: `${profile?.energy || 0} / 25`, icon: <Zap size={17} />, accent: 'bg-warning-subtle text-warning-fg' },
+                  { label: 'Koin', value: (profile?.coins || 0).toLocaleString('id-ID'), icon: <Coins size={17} />, accent: 'bg-coin-subtle text-coin-text' },
+                  { label: 'Soal Selesai', value: quizzesDone, icon: <Star size={17} />, accent: 'bg-info-subtle text-info-fg' },
+                ].map((stat, i) => (
+                  <div key={i} className="flex items-center gap-2.5 p-3.5 sm:p-4 bg-surface min-w-0">
+                    <div className={`w-9 h-9 rounded-xl ${stat.accent} flex items-center justify-center shrink-0`}>
+                      {stat.icon}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm sm:text-base font-bold text-fg font-space leading-tight whitespace-nowrap tabular-nums">
+                        {stat.value}
+                      </div>
+                      <div className="text-[10px] font-bold text-fg-muted uppercase tracking-wider truncate">
+                        {stat.label}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </motion.section>
+
             {/* ── RIGHT COLUMN LANJUTAN (Desktop) / TERAKHIR (Mobile): Performa Belajar ── */}
-            <div className="order-3 lg:order-3 lg:col-start-2 lg:row-start-2 flex flex-col gap-6 lg:gap-7 min-w-0">
+            <div className="order-3 lg:order-3 lg:col-start-2 lg:row-start-3 flex flex-col gap-6 lg:gap-7 min-w-0">
 
               {/* 3. Learning Performance — Tonal Band */}
               <motion.section
