@@ -113,10 +113,10 @@ function Navigation() {
   return (
     <>
       {/* ── Mobile Top App Bar ── */}
-      <header className="md:hidden fixed top-0 left-0 right-0 h-14 bg-surface border-b border-border z-50 flex items-center justify-between px-4">
+      <header className="md:hidden fixed top-0 left-0 right-0 h-14 bg-surface border-b border-border z-50 flex items-center justify-between px-2">
         <button
           onClick={() => setSidebarOpen(true)}
-          className="m3-interactive w-10 h-10 flex items-center justify-center rounded-full hover:bg-surface-subtle transition-colors m3-focus"
+          className="m3-interactive w-11 h-11 flex items-center justify-center rounded-full hover:bg-surface-subtle transition-colors m3-focus"
           aria-label="Buka menu navigasi"
         >
           <Menu size={22} className="text-fg" />
@@ -124,7 +124,14 @@ function Navigation() {
         <Link to="/" className="text-base font-bold tracking-tight text-primary">
           SKDQuest
         </Link>
-        <div className="w-9" /> {/* spacer */}
+        <Link
+          to="/settings"
+          className="m3-interactive w-11 h-11 flex items-center justify-center rounded-full hover:bg-surface-subtle transition-colors m3-focus"
+          aria-label="Pengaturan"
+          title="Pengaturan"
+        >
+          <SettingsIcon size={20} className="text-fg" />
+        </Link>
       </header>
 
       {/* ── Mobile Sidebar Overlay (di luar header supaya fixed tidak kena stacking context backdrop-blur) ── */}
