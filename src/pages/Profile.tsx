@@ -820,7 +820,7 @@ export default function Profile() {
               >
                 {/* A. CHARACTER SHOWCASE — Primary Visual Focal Point */}
                 <div
-                  className="relative flex flex-col p-4 sm:p-5 lg:p-6 pb-6 min-h-[390px] lg:min-h-[385px] xl:min-h-[420px] overflow-hidden bg-[linear-gradient(180deg,#F1EDFF_0%,#E7E1FF_52%,#DCD3FE_100%)] lg:bg-[radial-gradient(circle_at_50%_34%,#ffffff_0%,#ede9fe_48%,#ddd6fe_100%)]"
+                  className="relative flex flex-col p-4 sm:p-5 lg:p-6 pb-6 min-h-[450px] lg:min-h-[385px] xl:min-h-[420px] overflow-hidden bg-[linear-gradient(180deg,#F1EDFF_0%,#E7E1FF_52%,#DCD3FE_100%)] lg:bg-[radial-gradient(circle_at_50%_34%,#ffffff_0%,#ede9fe_48%,#ddd6fe_100%)]"
                 >
                   {/* Subtle studio light halo */}
                   <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
@@ -986,6 +986,21 @@ export default function Profile() {
 
                   {/* Hero Character Stage */}
                   <div className="relative z-10 flex-1 flex flex-col items-center justify-end lg:justify-center pt-2 lg:py-3 min-h-0">
+                    {/* Ripple halo: muncul tiap avatar berganti (key = avatar aktif). */}
+                    <motion.div
+                      key={`ripple-${equippedAvatar?.id || 'default-avatar'}`}
+                      aria-hidden
+                      className="absolute bottom-14 left-1/2 -translate-x-1/2 w-44 h-44 rounded-full bg-white/70 blur-2xl pointer-events-none"
+                      initial={{ scale: 0.5, opacity: 0.9 }}
+                      animate={{ scale: 1.5, opacity: 0 }}
+                      transition={{ duration: 0.7, ease: 'easeOut' }}
+                    />
+                    {/* Gerak mengambang halus pada avatar (idle). */}
+                    <motion.div
+                      animate={{ y: [0, -8, 0] }}
+                      transition={{ duration: 3.2, repeat: Infinity, ease: 'easeInOut' }}
+                      className="relative z-10"
+                    >
                     <AnimatePresence mode="wait">
                       <motion.img
                         key={equippedAvatar?.id || 'default-avatar'}
@@ -995,14 +1010,15 @@ export default function Profile() {
                           e.currentTarget.onerror = null;
                           e.currentTarget.src = avatarPdh;
                         }}
-                        initial={{ opacity: 0, scale: 0.94, y: 8 }}
-                        animate={{ opacity: 1, scale: 1, y: 0 }}
-                        exit={{ opacity: 0, scale: 0.96 }}
-                        transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }}
-                        className="h-[170px] w-auto lg:h-auto lg:w-[78%] lg:max-w-[310px] xl:max-w-[340px] lg:max-h-[325px] object-contain object-center mx-auto select-none relative z-10"
+                        initial={{ opacity: 0, scale: 0.72, y: 26, rotate: -2 }}
+                        animate={{ opacity: 1, scale: 1, y: 0, rotate: 0 }}
+                        exit={{ opacity: 0, scale: 0.9, y: -10 }}
+                        transition={{ type: 'spring', stiffness: 260, damping: 19 }}
+                        className="h-[210px] w-auto lg:h-auto lg:w-[78%] lg:max-w-[310px] xl:max-w-[340px] lg:max-h-[325px] object-contain object-center mx-auto select-none relative z-10"
                         style={{ filter: 'drop-shadow(0 16px 26px rgba(79, 70, 229, 0.24))' }}
                       />
                     </AnimatePresence>
+                    </motion.div>
 
                     {/* Grounded RPG Pedestal Shadow */}
                     <div className="relative -mt-2 flex items-center justify-center pointer-events-none">
@@ -1012,9 +1028,15 @@ export default function Profile() {
                   </div>
 
                   {/* Pill karakter aktif, kiri bawah gradasi */}
-                  <span className="absolute left-4 bottom-3 z-20 inline-flex lg:hidden items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/70 border border-white/70 text-[#1B1840] text-[11px] font-extrabold tracking-wide uppercase shadow-xs">
+                  <motion.span
+                    key={`pill-${equippedAvatar?.id || 'default-avatar'}`}
+                    initial={{ opacity: 0, scale: 0.8, y: 6 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    transition={{ type: 'spring', stiffness: 300, damping: 18 }}
+                    className="absolute left-4 bottom-3 z-20 inline-flex lg:hidden items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/70 border border-white/70 text-[#1B1840] text-[11px] font-extrabold tracking-wide uppercase shadow-xs"
+                  >
                     {equippedAvatar?.name || 'PENGU'} · Dipakai
-                  </span>
+                  </motion.span>
                 </div>
 
                 {/* B. AVATAR COLLECTION — Directly docked with Character Showcase */}
@@ -1096,7 +1118,7 @@ export default function Profile() {
                                 e.currentTarget.onerror = null;
                                 e.currentTarget.src = avatarPdh;
                               }}
-                              className="w-full h-full object-contain relative z-10"
+                              className={`w-full h-full object-contain relative z-10 transition-transform duration-300 ${isEquipped ? 'scale-110' : isSelected ? 'scale-105' : ''}`}
                             />
                             {!isUnlocked && (
                               <div className="absolute inset-0 bg-surface/65 flex items-center justify-center z-20">
@@ -1106,9 +1128,14 @@ export default function Profile() {
                               </div>
                             )}
                             {(isEquipped || isSelected) && (
-                              <div className="absolute top-1.5 right-1.5 z-30 bg-primary text-primary-fg rounded-full p-0.5 shadow-sm">
+                              <motion.div
+                                initial={{ scale: 0 }}
+                                animate={{ scale: 1 }}
+                                transition={{ type: 'spring', stiffness: 400, damping: 15 }}
+                                className="absolute top-1.5 right-1.5 z-30 bg-primary text-primary-fg rounded-full p-0.5 shadow-sm"
+                              >
                                 <CheckCircle2 size={12} />
-                              </div>
+                              </motion.div>
                             )}
                           </div>
                           <div className={`py-2 px-1.5 text-center flex-shrink-0 w-full ${isEquipped ? 'bg-primary text-primary-fg' : isSelected ? 'bg-primary-subtle text-primary-subtle-fg' : 'bg-surface text-fg border-t border-border/80'}`}>
