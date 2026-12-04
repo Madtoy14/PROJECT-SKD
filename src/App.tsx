@@ -568,6 +568,10 @@ function AppLayout() {
               <Route path="/review/:attemptId" element={<ProtectedRoute authState={authState}><QuizSessionProvider><ReviewDetail /></QuizSessionProvider></ProtectedRoute>} />
               <Route path="/review/:packageId/:attemptId" element={<ProtectedRoute authState={authState}><QuizSessionProvider><ReviewDetail /></QuizSessionProvider></ProtectedRoute>} />
               <Route path="/profil"            element={<ProtectedRoute authState={authState}><Profile /></ProtectedRoute>} />
+              {/* TEMPORARY visual-check route — renders Profile without auth so the
+                  mobile layout can be screenshotted on the Preview deployment.
+                  REMOVE before merging. */}
+              <Route path="/profil-preview" element={<Profile />} />
                             <Route path="/settings"          element={<ProtectedRoute authState={authState}><Settings /></ProtectedRoute>} />
                             <Route path="/belajar"           element={<ProtectedRoute authState={authState}><Belajar /></ProtectedRoute>} />
                             <Route path="/belajar/:modul"     element={<ProtectedRoute authState={authState}><BelajarModul /></ProtectedRoute>} />
